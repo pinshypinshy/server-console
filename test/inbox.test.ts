@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { cp, mkdtemp, readdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { drainInbox, ensureDirs, listProcessed, watchInbox, type InboxDirs, type InboxEvent } from "../src/server/inbox.ts";
+import { deleteProcessed, drainInbox, ensureDirs, listProcessed, watchInbox, type InboxDirs, type InboxEvent } from "../src/server/inbox.ts";
 
 async function setup(): Promise<InboxDirs> {
   const root = await mkdtemp(join(tmpdir(), "server-console-test-"));
@@ -65,4 +65,15 @@ test("監視中に置かれた通知を拾う", async () => {
   await cp("fixtures/inbox/0b6f3c1e-0d55-4b8e-9a5c-1f0a2b3c4d05.json", join(dirs.inboxDir, "0b6f3c1e-0d55-4b8e-9a5c-1f0a2b3c4d05.json"));
   await done;
   assert.equal(got[0]?.kind, "accepted");
+});
+
+test("処理済みの通知を id で消せ、ないものは数えず、uuid でない id は受け付けない", async () => {
+  const dirs = await setup();
+  await cp("fixtures/inbox", dirs.inboxDir, { recursive: true });
+  await drainInbox(dirs);
+  const [a, b] = await listProcessed(dirs, 2);
+  const missing = "22222222-2222-4222-8222-222222222222";
+  assert.equal(await deleteProcessed(dirs, [a!.id, b!.id, missing]), 2);
+  assert.equal((await listProcessed(dirs, 100)).length, 6);
+  await assert.rejects(deleteProcessed(dirs, ["../inbox/x"]));
 });

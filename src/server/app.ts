@@ -28,6 +28,7 @@ export type AppDeps = {
   readStatus: () => Promise<StatusReadResult>;
   kickstart: (siteIds: readonly string[], known: ReadonlySet<string>) => Promise<KickstartResult[]>;
   listNotifications: (limit: number) => Promise<BoundaryNotification[]>;
+  deleteNotifications: (ids: readonly string[]) => Promise<number>;
   push: Pick<PushService, "publicKey" | "subscriptionCount" | "subscribe" | "unsubscribe" | "sendAll">;
   screenshot: { take: () => Promise<ScreenshotResult> };
   /** 公開するフォルダ。空なら何も公開しない。設定を書き換えたら反映されるよう、使うたびに聞く。 */
@@ -118,6 +119,8 @@ function filesRoutes(deps: AppDeps) {
     });
 }
 
+const deleteNotificationsBody = z.strictObject({ ids: z.array(z.uuid()).min(1).max(100) });
+
 function apiRoutes(deps: AppDeps) {
   return new Hono()
     .route("/push", pushRoutes(deps))
@@ -153,7 +156,18 @@ function apiRoutes(deps: AppDeps) {
     .get("/notifications", async (c) => {
       const notifications = await deps.listNotifications(100);
       return c.json({ notifications }, 200);
-    });
+    })
+    .post(
+      "/notifications/delete",
+      validator("json", (v, c) => {
+        const r = deleteNotificationsBody.safeParse(v);
+        return r.success ? r.data : c.json({ error: "ids は uuid の配列（1〜100件）" }, 400);
+      }),
+      async (c) => {
+        const deleted = await deps.deleteNotifications(c.req.valid("json").ids);
+        return c.json({ deleted }, 200);
+      },
+    );
 }
 
 export function createApp(deps: AppDeps) {

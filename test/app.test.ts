@@ -25,6 +25,7 @@ function deps(auth: AppDeps["auth"], over: Partial<AppDeps> = {}): AppDeps {
     kickstart: async (ids, known) =>
       ids.map((siteId) => (known.has(siteId) ? { siteId, ok: true as const } : { siteId, ok: false as const, message: "x" })),
     listNotifications: async () => [],
+    deleteNotifications: async (ids) => ids.length,
     push: {
       publicKey: "test-public-key",
       subscriptionCount: () => 0,
@@ -197,4 +198,25 @@ test("ダウンロード：公開したフォルダの一覧とファイルを�
   assert.match(dl.headers.get("content-disposition") ?? "", /^attachment;/);
   assert.equal((await app.request("/api/files/list?root=nope", { headers: { cookie } })).status, 404);
   assert.equal((await app.request("/api/files/download?root=pub&path=..%2F..%2Fetc%2Fpasswd", { headers: { cookie } })).status, 400);
+});
+
+test("通知の削除は uuid の配列だけを受け付け、ログインが要る", async () => {
+  const auth = await enabledAuth();
+  let got: readonly string[] = [];
+  const app = createApp(deps(auth, { deleteNotifications: async (ids) => ((got = ids), ids.length) }));
+  const id = "0b6f3c1e-0d55-4b8e-9a5c-1f0a2b3c4d01";
+  const post = (body: unknown, cookie?: string) =>
+    app.request("/api/notifications/delete", {
+      method: "POST",
+      headers: { "content-type": "application/json", origin: ORIGIN, "sec-fetch-site": "same-origin", ...(cookie ? { cookie } : {}) },
+      body: JSON.stringify(body),
+    });
+  assert.equal((await post({ ids: [id] })).status, 401);
+  const cookie = await registerFirst(app, auth.service);
+  const ok = await post({ ids: [id] }, cookie);
+  assert.equal(ok.status, 200);
+  assert.deepEqual(await ok.json(), { deleted: 1 });
+  assert.deepEqual(got, [id]);
+  assert.equal((await post({ ids: ["../x"] }, cookie)).status, 400);
+  assert.equal((await post({ ids: [] }, cookie)).status, 400);
 });

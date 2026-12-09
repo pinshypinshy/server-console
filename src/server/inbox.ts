@@ -1,9 +1,10 @@
 // 通知の受け取り。取り決め：ほかのツールが inbox/ に <id>.json を1件1ファイルで置く（一時ファイルから移す）。
 // 処理済みの扱いは server-console が決める：検証に通ったものは processed/ へ、通らないものは rejected/ へ移す。
 // processed/ は通知の履歴として画面に出す。
-import { mkdir, readdir, readFile, rename } from "node:fs/promises";
+import { mkdir, readdir, readFile, rename, unlink } from "node:fs/promises";
 import { watch, type FSWatcher } from "node:fs";
 import { join } from "node:path";
+import { z } from "zod";
 import { notificationSchema, parseBoundaryJson, type BoundaryNotification } from "../shared/boundary.ts";
 
 export type InboxDirs = { inboxDir: string; processedDir: string; rejectedDir: string };
@@ -62,6 +63,25 @@ export async function listProcessed(dirs: InboxDirs, limit: number): Promise<Bou
   }
   items.sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
   return items.slice(0, limit);
+}
+
+/**
+ * 処理済みの通知を消す（画面の削除）。processed/ のファイル名は <id>.json だと受け取るときに確かめてある。
+ * id は uuid の形を確かめてから受け取るので、ほかの場所のファイルは指せない。消したあとは戻せない。
+ * 戻り値は実際に消した件数（すでにないものは数えない）。
+ */
+export async function deleteProcessed(dirs: InboxDirs, ids: readonly string[]): Promise<number> {
+  let deleted = 0;
+  for (const id of ids) {
+    if (!z.uuid().safeParse(id).success) throw new Error(`id が uuid ではない: ${id}`);
+    try {
+      await unlink(join(dirs.processedDir, `${id}.json`));
+      deleted += 1;
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
+    }
+  }
+  return deleted;
 }
 
 /**

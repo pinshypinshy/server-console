@@ -6,7 +6,7 @@ import { createApp, type AuthSetup } from "./app.ts";
 import { defaultPaths, LISTEN_HOST, LISTEN_PORT } from "./paths.ts";
 import { readStatus } from "./status.ts";
 import { kickstartSites, realLaunchctl } from "./login.ts";
-import { ensureDirs, listProcessed, watchInbox } from "./inbox.ts";
+import { ensureDirs, listProcessed, deleteProcessed, watchInbox } from "./inbox.ts";
 import { loadAppConfig } from "./config.ts";
 import { CredentialStore } from "./auth/store.ts";
 import { AuthService } from "./auth/service.ts";
@@ -64,6 +64,7 @@ const app = createApp({
   readStatus: () => readStatus(paths.statusFile),
   kickstart: (ids, known) => kickstartSites(ids, known, process.getuid!(), realLaunchctl),
   listNotifications: (limit) => listProcessed(paths, limit),
+  deleteNotifications: (ids) => deleteProcessed(paths, ids),
 });
 // 起動したフォルダに依らないよう、このファイルからの位置で決める（launchd から起動するため）。
 app.use("/*", serveStatic({ root: fileURLToPath(new URL("../../dist/web/", import.meta.url)) }));
