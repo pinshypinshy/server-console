@@ -10,7 +10,8 @@ import {
 import type { AppType } from "../server/app.ts";
 import type { BoundaryNotification, Site, SiteState } from "../shared/boundary.ts";
 
-const client = hc<AppType>("/");
+// 基準は絶対URLにする。"/" だと $url（ダウンロードのリンクを作る）が Invalid URL で失敗する。
+const client = hc<AppType>(`${location.origin}/`);
 
 const stateLabel: Record<SiteState, string> = {
   logged_in: "ログイン済み",
@@ -136,6 +137,8 @@ function Home({ onLogout }: { onLogout: () => void }) {
       <Sites />
       <Push />
       <Notifications />
+      <Screenshot />
+      <Files />
       <section>
         {adding ? <Register bootstrap={false} onDone={() => setAdding(false)} /> : <button onClick={() => setAdding(true)}>パスキーを追加</button>}
         <button onClick={logout}>ログアウト</button>
@@ -325,6 +328,144 @@ function Notifications() {
             </li>
           ))}
         </ul>
+      )}
+    </section>
+  );
+}
+
+function Screenshot() {
+  const [src, setSrc] = useState<string | null>(null);
+  const [takenAt, setTakenAt] = useState<Date | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const take = async () => {
+    setError(null);
+    setBusy(true);
+    try {
+      const res = await client.api.screenshot.$get();
+      if (!res.ok) return setError(await errorText(res));
+      const url = URL.createObjectURL(await res.blob());
+      setSrc((old) => {
+        if (old) URL.revokeObjectURL(old);
+        return url;
+      });
+      setTakenAt(new Date());
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <section>
+      <h2>サーバーの画面</h2>
+      <button onClick={take} disabled={busy}>
+        {busy ? "撮影中…" : src ? "撮り直す" : "スクショを撮る"}
+      </button>
+      {error && <p role="alert">{error}</p>}
+      {src && (
+        <figure>
+          <a href={src} target="_blank" rel="noopener">
+            <img src={src} alt="サーバーの画面" style={{ maxWidth: "100%" }} />
+          </a>
+          {takenAt && <figcaption>{takenAt.toLocaleTimeString("ja-JP")} に撮影</figcaption>}
+        </figure>
+      )}
+    </section>
+  );
+}
+
+function formatSize(n: number): string {
+  if (n < 1024) return `${n} B`;
+  const units = ["KB", "MB", "GB", "TB"];
+  let v = n / 1024;
+  let i = 0;
+  while (v >= 1024 && i < units.length - 1) {
+    v /= 1024;
+    i++;
+  }
+  return `${v.toFixed(v < 10 ? 1 : 0)} ${units[i]}`;
+}
+
+type Entry = { name: string; kind: "dir" | "file"; size: number; modifiedAt: string };
+
+function Files() {
+  const [roots, setRoots] = useState<{ id: string; name: string }[] | null>(null);
+  const [root, setRoot] = useState<string | null>(null);
+  const [path, setPath] = useState<string[]>([]);
+  const [entries, setEntries] = useState<Entry[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    void (async () => {
+      const res = await client.api.files.roots.$get();
+      if (res.ok) setRoots((await res.json()).roots);
+    })();
+  }, []);
+
+  useEffect(() => {
+    if (root === null) return;
+    setEntries(null);
+    setError(null);
+    void (async () => {
+      const res = await client.api.files.list.$get({ query: { root, path: path.join("/") } });
+      if (!res.ok) return setError(await errorText(res));
+      setEntries((await res.json()).entries);
+    })();
+  }, [root, path]);
+
+  if (roots === null) return null;
+  return (
+    <section>
+      <h2>ダウンロード</h2>
+      {roots.length === 0 ? (
+        <p>公開しているフォルダはない（設定の downloadRoots）</p>
+      ) : (
+        <p>
+          {roots.map((r) => (
+            <button
+              key={r.id}
+              onClick={() => {
+                setRoot(r.id);
+                setPath([]);
+              }}
+              disabled={root === r.id && path.length === 0}
+            >
+              {r.name}
+            </button>
+          ))}
+        </p>
+      )}
+      {root !== null && (
+        <>
+          <p>
+            {[roots.find((r) => r.id === root)?.name ?? root, ...path].join(" / ")}
+            {path.length > 0 && <button onClick={() => setPath(path.slice(0, -1))}>上へ</button>}
+          </p>
+          {error && <p role="alert">{error}</p>}
+          {entries === null && !error && <p>読み込み中…</p>}
+          {entries && (
+            <ul>
+              {entries.length === 0 && <li>空</li>}
+              {entries.map((e) =>
+                e.kind === "dir" ? (
+                  <li key={e.name}>
+                    <button onClick={() => setPath([...path, e.name])}>{e.name}/</button>
+                  </li>
+                ) : (
+                  <li key={e.name}>
+                    <a href={client.api.files.download.$url({ query: { root, path: [...path, e.name].join("/") } }).toString()} download={e.name}>
+                      {e.name}
+                    </a>{" "}
+                    <small>
+                      {formatSize(e.size)}・{new Date(e.modifiedAt).toLocaleString("ja-JP")}
+                    </small>
+                  </li>
+                ),
+              )}
+            </ul>
+          )}
+        </>
       )}
     </section>
   );
