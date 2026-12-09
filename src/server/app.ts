@@ -1,14 +1,24 @@
-// API の経路。画面は hc<AppType> でこの型をそのまま使うので、経路や応答の形を変えると画面側のコンパイルが失敗する。
+// 経路の組み立て。画面は hc<AppType> でこの型をそのまま使うので、経路や応答の形を変えると画面側のコンパイルが失敗する。
 import { Hono, type MiddlewareHandler } from "hono";
+import { csrf } from "hono/csrf";
 import { validator } from "hono/validator";
 import { z } from "zod";
 import type { BoundaryNotification, Site } from "../shared/boundary.ts";
 import type { StatusReadResult } from "./status.ts";
 import type { KickstartResult } from "./login.ts";
+import type { AuthService } from "./auth/service.ts";
+import { authRoutes, requireSession, tailscaleGate } from "./auth/routes.ts";
+
+/**
+ * 認証は必ず渡す。設定がないときは disabled を渡し、API と認証の経路はすべて 503 になる。
+ * 「認証なしで API を開く」という選択肢を型として用意しない。
+ */
+export type AuthSetup =
+  | { kind: "enabled"; service: AuthService; origin: string; allowedTailscaleLogins: readonly string[] | undefined }
+  | { kind: "disabled"; reason: string };
 
 export type AppDeps = {
-  /** 認証を通ったかを判定する。通らなければ API はすべて 401 を返す。 */
-  authenticate: MiddlewareHandler;
+  auth: AuthSetup;
   readStatus: () => Promise<StatusReadResult>;
   kickstart: (siteIds: readonly string[], known: ReadonlySet<string>) => Promise<KickstartResult[]>;
   listNotifications: (limit: number) => Promise<BoundaryNotification[]>;
@@ -22,9 +32,8 @@ export type SitesResponse =
   | { ok: true; sites: Site[] }
   | { ok: false; error: { kind: string; message: string } };
 
-export function createApp(deps: AppDeps) {
-  const api = new Hono()
-    .use("*", deps.authenticate)
+function apiRoutes(deps: AppDeps) {
+  return new Hono()
     .get("/sites", async (c) => {
       const r = await deps.readStatus();
       const body: SitesResponse = r.ok ? { ok: true, sites: r.value.sites } : { ok: false, error: r.error };
@@ -52,8 +61,30 @@ export function createApp(deps: AppDeps) {
       const notifications = await deps.listNotifications(100);
       return c.json({ notifications }, 200);
     });
+}
 
-  return new Hono().route("/api", api);
+export function createApp(deps: AppDeps) {
+  const a = deps.auth;
+  const gates: MiddlewareHandler[] =
+    a.kind === "enabled"
+      ? [
+          tailscaleGate(a.allowedTailscaleLogins),
+          // フォーム送信によるCSRFを、Origin と Sec-Fetch-Site で弾く（cookie の SameSite=Strict と二重に守る）。
+          csrf({ origin: a.origin, secFetchSite: "same-origin" }),
+        ]
+      : [];
+  // 理由（ファイルの場所など）は画面に出さず、サーバーのログにだけ出す。
+  const notReady: MiddlewareHandler = async (c) => c.json({ error: "認証の設定がない（サーバーのログを参照）" }, 503);
+
+  const api = new Hono().use("*", a.kind === "enabled" ? requireSession(a.service) : notReady);
+  // disabled のときは、すべてに 503 を返すだけの経路を置く。型は enabled と同じにして、画面の型が設定の有無で変わらないようにする
+  // （実行時に存在しない経路の型が見えるだけで、呼べば 503 が返る）。
+  const auth: ReturnType<typeof authRoutes> =
+    a.kind === "enabled" ? authRoutes(a.service) : (new Hono().all("*", notReady) as unknown as ReturnType<typeof authRoutes>);
+
+  const app = new Hono();
+  for (const g of gates) app.use("*", g);
+  return app.route("/auth", auth).route("/api", api.route("/", apiRoutes(deps)));
 }
 
 export type AppType = ReturnType<typeof createApp>;

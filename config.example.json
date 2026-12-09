@@ -1,0 +1,5 @@
+{
+  "rpId": "example-host.tail0000.ts.net",
+  "origin": "https://example-host.tail0000.ts.net",
+  "allowedTailscaleLogins": ["someone@example.com"]
+}

@@ -1,20 +1,41 @@
 import { serve } from "@hono/node-server";
 import { serveStatic } from "@hono/node-server/serve-static";
-import type { MiddlewareHandler } from "hono";
-import { createApp } from "./app.ts";
+import { join } from "node:path";
+import { createApp, type AuthSetup } from "./app.ts";
 import { defaultPaths, LISTEN_HOST, LISTEN_PORT } from "./paths.ts";
 import { readStatus } from "./status.ts";
 import { kickstartSites, realLaunchctl } from "./login.ts";
 import { ensureDirs, listProcessed, watchInbox } from "./inbox.ts";
+import { loadAuthConfig } from "./auth/config.ts";
+import { CredentialStore } from "./auth/store.ts";
+import { AuthService } from "./auth/service.ts";
 
 const paths = defaultPaths();
 await ensureDirs(paths);
 
-// パスキーでのログインを作るまでは、API をすべて閉じておく（認証なしで開くことを構造的に起こさない）。
-const authNotReady: MiddlewareHandler = async (c) => c.json({ error: "認証が未実装" }, 503);
+// 認証の設定がなければ、API と認証の経路を 503 にして起動する（画面の配信と通知の受け取りは動く）。
+async function setupAuth(): Promise<AuthSetup> {
+  const config = await loadAuthConfig(join(paths.configDir, "config.json"));
+  if (!config.ok) {
+    console.warn(`[auth] 無効：${config.message}`);
+    return { kind: "disabled", reason: config.message };
+  }
+  const store = await CredentialStore.open(join(paths.stateDir, "credentials.json"));
+  const service = new AuthService({ rpId: config.value.rpId, origin: config.value.origin, store });
+  const code = service.issueBootstrapCode();
+  if (code !== null) {
+    console.log(`[auth] パスキーが未登録。最初の1つを登録するコード（15分・1回だけ有効）：${code}`);
+  }
+  return {
+    kind: "enabled",
+    service,
+    origin: config.value.origin,
+    allowedTailscaleLogins: config.value.allowedTailscaleLogins,
+  };
+}
 
 const app = createApp({
-  authenticate: authNotReady,
+  auth: await setupAuth(),
   readStatus: () => readStatus(paths.statusFile),
   kickstart: (ids, known) => kickstartSites(ids, known, process.getuid!(), realLaunchctl),
   listNotifications: (limit) => listProcessed(paths, limit),

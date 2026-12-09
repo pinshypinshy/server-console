@@ -1,56 +1,136 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { mkdtemp } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { testClient } from "hono/testing";
-import type { MiddlewareHandler } from "hono";
 import { createApp, type AppDeps } from "../src/server/app.ts";
 import { readStatus } from "../src/server/status.ts";
+import { CredentialStore } from "../src/server/auth/store.ts";
+import { AuthService } from "../src/server/auth/service.ts";
+import { fakeWebAuthn } from "./helpers/fake-webauthn.ts";
 
-const allow: MiddlewareHandler = async (_c, next) => next();
-const deny: MiddlewareHandler = async (c) => c.json({ error: "unauthorized" }, 401);
+const ORIGIN = "https://example-host.tail0000.ts.net";
 
-function deps(over: Partial<AppDeps> = {}): AppDeps {
+async function enabledAuth(allowedTailscaleLogins?: string[]) {
+  const store = await CredentialStore.open(join(await mkdtemp(join(tmpdir(), "sc-app-")), "credentials.json"));
+  const service = new AuthService({ rpId: "example-host.tail0000.ts.net", origin: ORIGIN, store, webauthn: fakeWebAuthn() });
+  return { kind: "enabled" as const, service, origin: ORIGIN, allowedTailscaleLogins };
+}
+
+function deps(auth: AppDeps["auth"], over: Partial<AppDeps> = {}): AppDeps {
   return {
-    authenticate: allow,
+    auth,
     readStatus: () => readStatus("fixtures/status/status.json"),
-    kickstart: async (ids, known) => ids.map((siteId) => (known.has(siteId) ? { siteId, ok: true } : { siteId, ok: false, message: "x" })),
+    kickstart: async (ids, known) =>
+      ids.map((siteId) => (known.has(siteId) ? { siteId, ok: true as const } : { siteId, ok: false as const, message: "x" })),
     listNotifications: async () => [],
     ...over,
   };
 }
 
-test("認証を通らなければ API は使えない", async () => {
-  const c = testClient(createApp(deps({ authenticate: deny })));
+/** 最初のパスキーを登録コードで登録し、セッションの cookie を返す。 */
+async function registerFirst(app: ReturnType<typeof createApp>, service: AuthService): Promise<string> {
+  const code = service.issueBootstrapCode();
+  assert.ok(code);
+  const headers = { "content-type": "application/json", "sec-fetch-site": "same-origin" };
+  const opt = await app.request("/auth/register/options", { method: "POST", headers, body: JSON.stringify({ code }) });
+  assert.equal(opt.status, 200);
+  const challenge = opt.headers.get("set-cookie")!.split(";")[0]!;
+  const ver = await app.request("/auth/register/verify", {
+    method: "POST",
+    headers: { ...headers, cookie: challenge },
+    body: JSON.stringify({ code, label: "phone", response: fakeWebAuthn.registrationResponse("cred-1") }),
+  });
+  assert.equal(ver.status, 200, await ver.clone().text());
+  const session = ver.headers.getSetCookie().find((s) => s.startsWith("__Host-sc_session="));
+  assert.ok(session);
+  return session.split(";")[0]!;
+}
+
+test("認証の設定がなければ、API も認証の経路も 503", async () => {
+  const app = createApp(deps({ kind: "disabled", reason: "config.json がない" }));
+  assert.equal((await app.request("/api/sites")).status, 503);
+  assert.equal((await app.request("/auth/me")).status, 503);
+  assert.equal((await app.request("/auth/login/options", { method: "POST" })).status, 503);
+});
+
+test("ログインしていなければ API は 401", async () => {
+  const c = testClient(createApp(deps(await enabledAuth())));
   assert.equal((await c.api.sites.$get()).status, 401);
   assert.equal((await c.api.login.$post({ json: { siteIds: ["example-sso"] } })).status, 401);
 });
 
-test("サイトの一覧は status.json から作る", async () => {
-  const res = await testClient(createApp(deps())).api.sites.$get();
+test("登録コードで最初のパスキーを登録すると、そのセッションで API が使える", async () => {
+  const auth = await enabledAuth();
+  const app = createApp(deps(auth));
+  const cookie = await registerFirst(app, auth.service);
+  const res = await app.request("/api/sites", { headers: { cookie } });
+  assert.equal(res.status, 200);
   const body = await res.json();
-  assert.ok(body.ok);
   assert.equal(body.sites.length, 6);
 });
 
-test("status.json がなければ、その旨を返す", async () => {
-  const res = await testClient(createApp(deps({ readStatus: () => readStatus("fixtures/none.json") }))).api.sites.$get();
-  const body = await res.json();
-  assert.equal(!body.ok && body.error.kind, "missing");
-});
-
 test("ログインの依頼は status.json にあるサイトだけを起動に回す", async () => {
-  const res = await testClient(createApp(deps())).api.login.$post({ json: { siteIds: ["example-sso", "nope"] } });
+  const auth = await enabledAuth();
+  const app = createApp(deps(auth));
+  const cookie = await registerFirst(app, auth.service);
+  const res = await app.request("/api/login", {
+    method: "POST",
+    headers: { cookie, "content-type": "application/json", "sec-fetch-site": "same-origin" },
+    body: JSON.stringify({ siteIds: ["example-sso", "nope"] }),
+  });
   assert.equal(res.status, 200);
   const body = await res.json();
-  assert.ok("results" in body);
-  assert.deepEqual(body.results.map((r) => r.ok), [true, false]);
+  assert.deepEqual(body.results.map((r: { ok: boolean }) => r.ok), [true, false]);
 });
 
 test("ログインの依頼の形が違えば 400", async () => {
-  const app = createApp(deps());
+  const auth = await enabledAuth();
+  const app = createApp(deps(auth));
+  const cookie = await registerFirst(app, auth.service);
   const res = await app.request("/api/login", {
     method: "POST",
-    headers: { "content-type": "application/json" },
+    headers: { cookie, "content-type": "application/json", "sec-fetch-site": "same-origin" },
     body: JSON.stringify({ siteIds: [] }),
+  });
+  assert.equal(res.status, 400);
+});
+
+test("status.json がなければ、その旨を返す", async () => {
+  const auth = await enabledAuth();
+  const app = createApp(deps(auth, { readStatus: () => readStatus("fixtures/none.json") }));
+  const cookie = await registerFirst(app, auth.service);
+  const body = await (await app.request("/api/sites", { headers: { cookie } })).json();
+  assert.equal(body.ok, false);
+  assert.equal(body.error.kind, "missing");
+});
+
+test("Tailscale の利用者を絞ると、ヘッダーがないか違う利用者なら 403", async () => {
+  const app = createApp(deps(await enabledAuth(["someone@example.com"])));
+  assert.equal((await app.request("/auth/me")).status, 403);
+  assert.equal((await app.request("/auth/me", { headers: { "Tailscale-User-Login": "other@example.com" } })).status, 403);
+  assert.equal((await app.request("/auth/me", { headers: { "Tailscale-User-Login": "someone@example.com" } })).status, 200);
+});
+
+test("別のサイトからのフォーム送信は CSRF として弾く", async () => {
+  const app = createApp(deps(await enabledAuth()));
+  const res = await app.request("/auth/logout", {
+    method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded", origin: "https://evil.example", "sec-fetch-site": "cross-site" },
+    body: "",
+  });
+  assert.equal(res.status, 403);
+});
+
+test("パスキーの応答の形でなければ 400", async () => {
+  const auth = await enabledAuth();
+  const app = createApp(deps(auth));
+  const code = auth.service.issueBootstrapCode()!;
+  const res = await app.request("/auth/register/verify", {
+    method: "POST",
+    headers: { "content-type": "application/json", "sec-fetch-site": "same-origin" },
+    body: JSON.stringify({ code, label: "phone", response: { id: "x", type: "public-key" } }),
   });
   assert.equal(res.status, 400);
 });
