@@ -68,3 +68,35 @@ test("ダウンロードのファイル名は日本語も残し、ヘッダー�
   assert.equal(h, `attachment; filename="__ _1_.mp4"; filename*=UTF-8''${encodeURIComponent('録画 "1".mp4')}`);
   assert.equal(/[\r\n]/.test(contentDisposition("a\r\nb")), false);
 });
+
+test("設定ファイルを書き換えると公開するフォルダが変わり、正しくない書き換えなら前の値を使い続ける", async () => {
+  const { DownloadRootsSource, loadAppConfig } = await import("../src/server/config.ts");
+  const { utimes } = await import("node:fs/promises");
+  const dir = await mkdtemp(join(tmpdir(), "sc-cfg-"));
+  const f = join(dir, "config.json");
+  const base = { rpId: "example-host.tail0000.ts.net", origin: "https://example-host.tail0000.ts.net" };
+  const write = async (obj: unknown, t: number) => {
+    await writeFile(f, typeof obj === "string" ? obj : JSON.stringify(obj));
+    await utimes(f, t, t);
+  };
+  await write({ ...base, downloadRoots: [{ id: "a", name: "A", path: "/a" }] }, 1000);
+  const first = await loadAppConfig(f);
+  assert.ok(first.ok);
+  const { stat: st } = await import("node:fs/promises");
+  const src = new DownloadRootsSource(f, first.value.downloadRoots, (await st(f)).mtimeMs);
+  const log = console.log, err = console.error;
+  console.log = () => {};
+  console.error = () => {};
+  try {
+    assert.deepEqual((await src.get()).map((r) => r.id), ["a"]);
+    await write({ ...base, downloadRoots: [{ id: "a", name: "A", path: "/a" }, { id: "b", name: "B", path: "/b" }] }, 2000);
+    assert.deepEqual((await src.get()).map((r) => r.id), ["a", "b"]);
+    await write("{ 書きかけ", 3000);
+    assert.deepEqual((await src.get()).map((r) => r.id), ["a", "b"]);
+    await write({ ...base, downloadRoots: [{ id: "a", name: "A", path: "relative" }] }, 4000);
+    assert.deepEqual((await src.get()).map((r) => r.id), ["a", "b"]);
+  } finally {
+    console.log = log;
+    console.error = err;
+  }
+});

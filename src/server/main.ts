@@ -12,7 +12,8 @@ import { CredentialStore } from "./auth/store.ts";
 import { AuthService } from "./auth/service.ts";
 import { PushService, payloadFromNotification, type SendSummary } from "./push.ts";
 import { Screenshotter, realCapture } from "./screenshot.ts";
-import type { DownloadRoot } from "./config.ts";
+import { DownloadRootsSource } from "./config.ts";
+import { stat } from "node:fs/promises";
 
 const paths = defaultPaths();
 await ensureDirs(paths);
@@ -31,11 +32,13 @@ const noPush: Push = {
 };
 
 // 認証の設定がなければ、API と認証の経路を 503 にして起動する（画面の配信と通知の受け取りは動く）。
-async function setupAuth(): Promise<{ auth: AuthSetup; push: Push; downloadRoots: readonly DownloadRoot[] }> {
-  const config = await loadAppConfig(join(paths.configDir, "config.json"));
+const configFile = join(paths.configDir, "config.json");
+
+async function setupAuth(): Promise<{ auth: AuthSetup; push: Push; downloadRoots: DownloadRootsSource | null }> {
+  const config = await loadAppConfig(configFile);
   if (!config.ok) {
     console.warn(`[auth] 無効：${config.message}`);
-    return { auth: { kind: "disabled", reason: config.message }, push: noPush, downloadRoots: [] };
+    return { auth: { kind: "disabled", reason: config.message }, push: noPush, downloadRoots: null };
   }
   const store = await CredentialStore.open(join(paths.stateDir, "credentials.json"));
   const service = new AuthService({ rpId: config.value.rpId, origin: config.value.origin, store });
@@ -47,7 +50,7 @@ async function setupAuth(): Promise<{ auth: AuthSetup; push: Push; downloadRoots
   return {
     auth: { kind: "enabled", service, origin: config.value.origin, allowedTailscaleLogins: config.value.allowedTailscaleLogins },
     push,
-    downloadRoots: config.value.downloadRoots,
+    downloadRoots: new DownloadRootsSource(configFile, config.value.downloadRoots, (await stat(configFile)).mtimeMs),
   };
 }
 
@@ -56,7 +59,7 @@ const { auth, push, downloadRoots } = await setupAuth();
 const app = createApp({
   auth,
   push,
-  downloadRoots,
+  downloadRoots: async () => (downloadRoots ? downloadRoots.get() : []),
   screenshot: new Screenshotter(realCapture),
   readStatus: () => readStatus(paths.statusFile),
   kickstart: (ids, known) => kickstartSites(ids, known, process.getuid!(), realLaunchctl),

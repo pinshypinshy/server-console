@@ -33,7 +33,7 @@ function deps(auth: AppDeps["auth"], over: Partial<AppDeps> = {}): AppDeps {
       sendAll: async () => ({ sent: 0, removed: 0, failed: [] }),
     },
     screenshot: { take: async () => ({ ok: true as const, image: Buffer.from([0xff, 0xd8, 0xff]) }) },
-    downloadRoots: [],
+    downloadRoots: async () => [],
     ...over,
   };
 }
@@ -185,7 +185,7 @@ test("ダウンロード：公開したフォルダの一覧とファイルを�
   const dir = await mk(join(tmpdir(), "sc-dl-"));
   await wf(join(dir, "a.txt"), "hello");
   const auth = await enabledAuth();
-  const app = createApp(deps(auth, { downloadRoots: [{ id: "pub", name: "公開", path: dir }] }));
+  const app = createApp(deps(auth, { downloadRoots: async () => [{ id: "pub", name: "公開", path: dir }] }));
   const cookie = await registerFirst(app, auth.service);
   const roots = await (await app.request("/api/files/roots", { headers: { cookie } })).json();
   assert.deepEqual(roots, { roots: [{ id: "pub", name: "公開" }] }); // 実際のパスは出さない

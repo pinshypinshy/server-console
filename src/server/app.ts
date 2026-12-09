@@ -30,8 +30,8 @@ export type AppDeps = {
   listNotifications: (limit: number) => Promise<BoundaryNotification[]>;
   push: Pick<PushService, "publicKey" | "subscriptionCount" | "subscribe" | "unsubscribe" | "sendAll">;
   screenshot: { take: () => Promise<ScreenshotResult> };
-  /** 公開するフォルダ。空なら何も公開しない。 */
-  downloadRoots: readonly DownloadRoot[];
+  /** 公開するフォルダ。空なら何も公開しない。設定を書き換えたら反映されるよう、使うたびに聞く。 */
+  downloadRoots: () => Promise<readonly DownloadRoot[]>;
   now?: () => Date;
 };
 
@@ -81,18 +81,18 @@ function pushRoutes(deps: AppDeps) {
 const fileQuery = z.strictObject({ root: z.string(), path: z.string().default("") });
 
 function filesRoutes(deps: AppDeps) {
-  const findRoot = (id: string) => deps.downloadRoots.find((r) => r.id === id);
+  const findRoot = async (id: string) => (await deps.downloadRoots()).find((r) => r.id === id);
   return new Hono()
-    .get("/roots", (c) =>
+    .get("/roots", async (c) =>
       // 実際のパスは画面に出さない
-      c.json({ roots: deps.downloadRoots.map((r) => ({ id: r.id, name: r.name })) }, 200),
+      c.json({ roots: (await deps.downloadRoots()).map((r) => ({ id: r.id, name: r.name })) }, 200),
     )
     .get("/list", validator("query", (v, c) => {
       const r = fileQuery.safeParse(v);
       return r.success ? r.data : c.json({ error: "root と path を指定する" }, 400);
     }), async (c) => {
       const q = c.req.valid("query");
-      const root = findRoot(q.root);
+      const root = await findRoot(q.root);
       if (!root) return c.json({ error: "見つからない" }, 404);
       const r = await listDir(root, q.path);
       if (!r.ok) return c.json({ error: r.error.message }, r.error.status);
@@ -103,7 +103,7 @@ function filesRoutes(deps: AppDeps) {
       return r.success ? r.data : c.json({ error: "root と path を指定する" }, 400);
     }), async (c) => {
       const q = c.req.valid("query");
-      const root = findRoot(q.root);
+      const root = await findRoot(q.root);
       if (!root) return c.json({ error: "見つからない" }, 404);
       const r = await fileForDownload(root, q.path);
       if (!r.ok) return c.json({ error: r.error.message }, r.error.status);

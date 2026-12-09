@@ -1,6 +1,6 @@
 // このアプリの設定。ホスト名や公開するフォルダは環境ごとに違い、個人の情報でもあるのでリポジトリに入れない。
 // ~/.config/server-console/config.json に置く（例は config.example.json）。
-import { readFile } from "node:fs/promises";
+import { readFile, stat } from "node:fs/promises";
 import { z } from "zod";
 
 export const downloadRootSchema = z.strictObject({
@@ -58,4 +58,40 @@ export async function loadAppConfig(file: string): Promise<AppConfigResult> {
   }
   const r = appConfigSchema.safeParse(raw);
   return r.success ? { ok: true, value: r.data } : { ok: false, message: z.prettifyError(r.error) };
+}
+
+/**
+ * 公開するフォルダは、サーバーを起動し直さずに足せるよう、設定ファイルが変わったら読み直す。
+ * 変わったかは、使うたびに更新時刻で確かめる（ファイルの監視より取りこぼしがない）。
+ * 書き換えた設定が正しくなければ、前の値を使い続けてログに出す（書きかけで公開を空にしたり広げたりしない）。
+ */
+export class DownloadRootsSource {
+  private readonly file: string;
+  private mtimeMs: number;
+  private roots: readonly DownloadRoot[];
+
+  constructor(file: string, initial: readonly DownloadRoot[], initialMtimeMs: number) {
+    this.file = file;
+    this.roots = initial;
+    this.mtimeMs = initialMtimeMs;
+  }
+
+  async get(): Promise<readonly DownloadRoot[]> {
+    let mtimeMs: number;
+    try {
+      mtimeMs = (await stat(this.file)).mtimeMs;
+    } catch {
+      return this.roots;
+    }
+    if (mtimeMs === this.mtimeMs) return this.roots;
+    this.mtimeMs = mtimeMs;
+    const r = await loadAppConfig(this.file);
+    if (r.ok) {
+      this.roots = r.value.downloadRoots;
+      console.log(`[config] downloadRoots を読み直した（${this.roots.map((x) => x.id).join(", ") || "なし"}）`);
+    } else {
+      console.error(`[config] 設定が正しくないので、前の downloadRoots を使い続ける: ${r.message}`);
+    }
+    return this.roots;
+  }
 }
