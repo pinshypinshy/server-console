@@ -51,10 +51,17 @@ function App() {
   }, []);
   useEffect(() => void refresh(), [refresh]);
 
-  if (me.kind === "loading") return <p>読み込み中…</p>;
-  if (me.kind === "unavailable") return <p role="alert">{me.message}</p>;
+  if (me.kind === "loading") return <main class="app"><p class="muted">読み込み中…</p></main>;
+  if (me.kind === "unavailable") return <main class="app"><p class="error" role="alert">{me.message}</p></main>;
   if (!me.authenticated) {
-    return me.hasCredentials ? <Login onDone={refresh} /> : <Register bootstrap onDone={refresh} />;
+    return me.hasCredentials ? (
+      <Login onDone={refresh} />
+    ) : (
+      <main class="app">
+        <h1>server-console</h1>
+        <Register bootstrap onDone={refresh} />
+      </main>
+    );
   }
   return <Home onLogout={refresh} />;
 }
@@ -76,10 +83,12 @@ function Login({ onDone }: { onDone: () => void }) {
     }
   };
   return (
-    <main>
+    <main class="app">
       <h1>server-console</h1>
-      <button onClick={login}>パスキーでログイン</button>
-      {error && <p role="alert">{error}</p>}
+      <section class="card">
+        <button class="primary" onClick={login}>パスキーでログイン</button>
+        {error && <p class="error" role="alert">{error}</p>}
+      </section>
     </main>
   );
 }
@@ -105,22 +114,22 @@ function Register({ bootstrap, onDone }: { bootstrap: boolean; onDone: () => voi
     }
   };
   return (
-    <section>
+    <section class="card">
       <h2>{bootstrap ? "最初のパスキーを登録" : "この端末のパスキーを追加"}</h2>
       {bootstrap && (
-        <label>
+        <label class="field">
           登録コード（サーバーのログに出る）
           <input value={code} onInput={(e) => setCode(e.currentTarget.value)} autocomplete="one-time-code" />
         </label>
       )}
-      <label>
+      <label class="field">
         端末の名前
         <input value={label} onInput={(e) => setLabel(e.currentTarget.value)} placeholder="例：phone" />
       </label>
-      <button onClick={register} disabled={label.trim() === "" || (bootstrap && code.trim() === "")}>
+      <button class="primary" onClick={register} disabled={label.trim() === "" || (bootstrap && code.trim() === "")}>
         登録
       </button>
-      {error && <p role="alert">{error}</p>}
+      {error && <p class="error" role="alert">{error}</p>}
     </section>
   );
 }
@@ -132,16 +141,20 @@ function Home({ onLogout }: { onLogout: () => void }) {
     onLogout();
   };
   return (
-    <main>
+    <main class="app">
       <h1>server-console</h1>
       <Sites />
-      <Push />
-      <Notifications />
       <Screenshot />
       <Files />
-      <section>
-        {adding ? <Register bootstrap={false} onDone={() => setAdding(false)} /> : <button onClick={() => setAdding(true)}>パスキーを追加</button>}
-        <button onClick={logout}>ログアウト</button>
+      <Notifications />
+      <Push />
+      {adding && <Register bootstrap={false} onDone={() => setAdding(false)} />}
+      <section class="card">
+        <h2>アカウント</h2>
+        <div class="actions">
+          {!adding && <button onClick={() => setAdding(true)}>パスキーを追加</button>}
+          <button onClick={logout}>ログアウト</button>
+        </div>
       </section>
     </main>
   );
@@ -183,29 +196,36 @@ function Sites() {
   };
 
   return (
-    <section>
+    <section class="card">
       <h2>ログイン状態</h2>
-      {error && <p role="alert">{error}</p>}
+      {error && <p class="muted">{error}</p>}
       {sites === null ? (
-        !error && <p>読み込み中…</p>
+        !error && <p class="muted">読み込み中…</p>
       ) : (
-        <ul>
+        <ul class="list">
           {sites.map((s) => (
             <li key={s.id}>
-              <label>
+              <label class="check">
                 <input type="checkbox" checked={selected.has(s.id)} onChange={() => toggle(s.id)} />
-                {s.displayName}：{stateLabel[s.state]}
+                <span class="grow">
+                  <span class="row">
+                    <span class="ellipsis">{s.displayName}</span>
+                    <span class={`badge s-${s.state}`}>{stateLabel[s.state]}</span>
+                  </span>
+                  {s.lastError && <span class="muted">{s.lastError}</span>}
+                </span>
               </label>
-              {s.lastError && <small>（{s.lastError}）</small>}
             </li>
           ))}
         </ul>
       )}
-      <button onClick={login} disabled={selected.size === 0}>
-        選んだサイトにログイン
-      </button>
-      <button onClick={() => void load()}>更新</button>
-      {message && <p>{message}</p>}
+      <div class="actions">
+        <button class="primary" onClick={login} disabled={selected.size === 0}>
+          選んだサイトにログイン
+        </button>
+        <button onClick={() => void load()}>更新</button>
+      </div>
+      {message && <p class="note">{message}</p>}
     </section>
   );
 }
@@ -287,20 +307,26 @@ function Push() {
   };
 
   return (
-    <section>
+    <section class="card">
       <h2>プッシュ通知</h2>
-      {state === "unsupported" && <p>この画面では使えない（iPhone ではホーム画面に追加して開く）</p>}
-      {state === "loading" && <p>確認中…</p>}
-      {state === "denied" && <p>通知が拒否されている。設定アプリの通知から、このアプリを許可する</p>}
-      {state === "off" && <button onClick={subscribe}>この端末で通知を受け取る</button>}
+      {state === "unsupported" && <p class="muted">この画面では使えない（iPhone ではホーム画面に追加して開く）</p>}
+      {state === "loading" && <p class="muted">確認中…</p>}
+      {state === "denied" && <p class="muted">通知が拒否されている。設定アプリの通知から、このアプリを許可する</p>}
+      {state === "off" && (
+        <button class="primary" onClick={subscribe}>
+          この端末で通知を受け取る
+        </button>
+      )}
       {state === "on" && (
         <>
-          <p>この端末で受け取る設定になっている</p>
-          <button onClick={test}>テスト通知を送る</button>
-          <button onClick={unsubscribe}>受け取りをやめる</button>
+          <p>この端末で受け取っている</p>
+          <div class="actions">
+            <button onClick={test}>テスト通知を送る</button>
+            <button onClick={unsubscribe}>受け取りをやめる</button>
+          </div>
         </>
       )}
-      {message && <p>{message}</p>}
+      {message && <p class="note">{message}</p>}
     </section>
   );
 }
@@ -315,16 +341,21 @@ function Notifications() {
   }, []);
   if (items === null) return null;
   return (
-    <section>
+    <section class="card">
       <h2>通知</h2>
       {items.length === 0 ? (
-        <p>まだない</p>
+        <p class="muted">まだない</p>
       ) : (
-        <ul>
+        <ul class="list">
           {items.map((n) => (
-            <li key={n.id}>
-              <strong>{n.title}</strong> <time dateTime={n.createdAt}>{new Date(n.createdAt).toLocaleString("ja-JP")}</time>
-              <div>{n.body}</div>
+            <li key={n.id} class={`sev-${n.severity}`}>
+              <div class="row">
+                <span class="n-title grow">{n.title}</span>
+                <time class="muted" dateTime={n.createdAt}>
+                  {new Date(n.createdAt).toLocaleString("ja-JP", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" })}
+                </time>
+              </div>
+              {n.body && <div class="n-body">{n.body}</div>}
             </li>
           ))}
         </ul>
@@ -357,16 +388,16 @@ function Screenshot() {
   };
 
   return (
-    <section>
+    <section class="card">
       <h2>サーバーの画面</h2>
-      <button onClick={take} disabled={busy}>
+      <button class={src ? "" : "primary"} onClick={take} disabled={busy}>
         {busy ? "撮影中…" : src ? "撮り直す" : "スクショを撮る"}
       </button>
-      {error && <p role="alert">{error}</p>}
+      {error && <p class="error" role="alert">{error}</p>}
       {src && (
-        <figure>
+        <figure class="shot">
           <a href={src} target="_blank" rel="noopener">
-            <img src={src} alt="サーバーの画面" style={{ maxWidth: "100%" }} />
+            <img src={src} alt="サーバーの画面" />
           </a>
           {takenAt && <figcaption>{takenAt.toLocaleTimeString("ja-JP")} に撮影</figcaption>}
         </figure>
@@ -416,50 +447,58 @@ function Files() {
 
   if (roots === null) return null;
   return (
-    <section>
+    <section class="card">
       <h2>ダウンロード</h2>
       {roots.length === 0 ? (
-        <p>公開しているフォルダはない（設定の downloadRoots）</p>
+        <p class="muted">公開しているフォルダはない（設定の downloadRoots）</p>
       ) : (
-        <p>
+        <div class="chips">
           {roots.map((r) => (
             <button
               key={r.id}
+              aria-pressed={root === r.id}
               onClick={() => {
                 setRoot(r.id);
                 setPath([]);
               }}
-              disabled={root === r.id && path.length === 0}
             >
               {r.name}
             </button>
           ))}
-        </p>
+        </div>
       )}
       {root !== null && (
         <>
-          <p>
-            {[roots.find((r) => r.id === root)?.name ?? root, ...path].join(" / ")}
-            {path.length > 0 && <button onClick={() => setPath(path.slice(0, -1))}>上へ</button>}
-          </p>
-          {error && <p role="alert">{error}</p>}
-          {entries === null && !error && <p>読み込み中…</p>}
+          <div class="crumbs">
+            {path.length > 0 && (
+              <button class="link" onClick={() => setPath(path.slice(0, -1))}>
+                ‹ 上へ
+              </button>
+            )}
+            <span class="ellipsis">{[roots.find((r) => r.id === root)?.name ?? root, ...path].join(" / ")}</span>
+          </div>
+          {error && <p class="error" role="alert">{error}</p>}
+          {entries === null && !error && <p class="note">読み込み中…</p>}
           {entries && (
-            <ul>
-              {entries.length === 0 && <li>空</li>}
+            <ul class="list">
+              {entries.length === 0 && <li class="muted">空</li>}
               {entries.map((e) =>
                 e.kind === "dir" ? (
                   <li key={e.name}>
-                    <button onClick={() => setPath([...path, e.name])}>{e.name}/</button>
+                    <button class="link" onClick={() => setPath([...path, e.name])}>
+                      {e.name}/
+                    </button>
                   </li>
                 ) : (
-                  <li key={e.name}>
-                    <a href={client.api.files.download.$url({ query: { root, path: [...path, e.name].join("/") } }).toString()} download={e.name}>
+                  <li key={e.name} class="row">
+                    <a
+                      class="grow ellipsis"
+                      href={client.api.files.download.$url({ query: { root, path: [...path, e.name].join("/") } }).toString()}
+                      download={e.name}
+                    >
                       {e.name}
-                    </a>{" "}
-                    <small>
-                      {formatSize(e.size)}・{new Date(e.modifiedAt).toLocaleString("ja-JP")}
-                    </small>
+                    </a>
+                    <span class="muted">{formatSize(e.size)}</span>
                   </li>
                 ),
               )}
