@@ -9,6 +9,7 @@ import { readStatus } from "../src/server/status.ts";
 import { CredentialStore } from "../src/server/auth/store.ts";
 import { AuthService } from "../src/server/auth/service.ts";
 import { fakeWebAuthn } from "./helpers/fake-webauthn.ts";
+import { STATUS_FIXTURE } from "./helpers/fixtures.ts";
 
 const ORIGIN = "https://example-host.tail0000.ts.net";
 
@@ -21,7 +22,7 @@ async function enabledAuth(allowedTailscaleLogins?: string[]) {
 function deps(auth: AppDeps["auth"], over: Partial<AppDeps> = {}): AppDeps {
   return {
     auth,
-    readStatus: () => readStatus("fixtures/status/status.json"),
+    readStatus: () => readStatus(STATUS_FIXTURE),
     kickstart: async (ids, known) =>
       ids.map((siteId) => (known.has(siteId) ? { siteId, ok: true as const } : { siteId, ok: false as const, message: "x" })),
     listNotifications: async () => [],
@@ -78,7 +79,7 @@ test("登録コードで最初のパスキーを登録すると、そのセッ�
   const res = await app.request("/api/sites", { headers: { cookie } });
   assert.equal(res.status, 200);
   const body = await res.json();
-  assert.equal(body.sites.length, 6);
+  assert.equal(body.sites.length, 4);
 });
 
 test("ログインの依頼は status.json にあるサイトだけを起動に回す", async () => {

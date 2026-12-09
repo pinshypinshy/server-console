@@ -1,25 +1,29 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFile, readdir } from "node:fs/promises";
-import { notificationSchema, parseBoundaryJson, statusFileSchema } from "../src/shared/boundary.ts";
+import { readFile } from "node:fs/promises";
+import { notificationSchema, parseBoundaryJson, siteStateSchema, statusFileSchema } from "../src/shared/boundary.ts";
+import { STATUS_FIXTURE, notificationFixtures } from "./helpers/fixtures.ts";
 
-const statusFixture = await readFile("fixtures/status/status.json", "utf8");
+const statusFixture = await readFile(STATUS_FIXTURE, "utf8");
 
-test("サンプルの status.json は検証に通り、6つの状態がそろっている", () => {
-  const r = parseBoundaryJson(statusFixture, statusFileSchema);
-  assert.ok(r.ok);
-  assert.deepEqual(
-    new Set(r.value.sites.map((s) => s.state)),
-    new Set(["logged_in", "logged_out", "logging_in", "failed", "needs_human", "unknown"]),
-  );
+test("書く側のサンプルの status.json は検証に通る", () => {
+  assert.ok(parseBoundaryJson(statusFixture, statusFileSchema).ok);
 });
 
-test("サンプルの通知はすべて検証に通る", async () => {
-  const names = await readdir("fixtures/inbox");
-  assert.equal(names.length, 8);
-  for (const name of names) {
-    const r = parseBoundaryJson(await readFile(`fixtures/inbox/${name}`, "utf8"), notificationSchema);
-    assert.ok(r.ok, name);
+// サンプルにない状態もあるので、状態の値はサンプルを書き換えて全部確かめる
+for (const state of siteStateSchema.options) {
+  test(`状態 ${state} は受け付ける`, () => {
+    assert.ok(parseBoundaryJson(mutateStatus((j) => (j.sites[0].state = state)), statusFileSchema).ok);
+  });
+}
+
+test("サンプルの通知はすべて検証に通り、ファイル名は種類と同じ", async () => {
+  const files = await notificationFixtures();
+  assert.equal(files.length, 8);
+  for (const f of files) {
+    const r = parseBoundaryJson(await readFile(f, "utf8"), notificationSchema);
+    assert.ok(r.ok, f);
+    assert.equal(f.split("/").at(-1), `${r.value.kind}.json`);
   }
 });
 
@@ -60,7 +64,7 @@ for (const [name, f] of shapeCases) {
 }
 
 test("送り元に合わない種類の通知は弾く", async () => {
-  const j = JSON.parse(await readFile("fixtures/inbox/0b6f3c1e-0d55-4b8e-9a5c-1f0a2b3c4d01.json", "utf8"));
+  const j = JSON.parse(await readFile("fixtures/session-manager/notifications/login_failed.json", "utf8"));
   j.kind = "job_failed"; // session-manager は job_failed を送らない
   const r = parseBoundaryJson(JSON.stringify(j), notificationSchema);
   assert.equal(!r.ok && r.error.kind, "invalid_shape");

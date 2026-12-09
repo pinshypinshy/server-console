@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { cp, mkdtemp, readdir, writeFile } from "node:fs/promises";
+import { mkdtemp, readdir, writeFile } from "node:fs/promises";
+import { notificationFixtures, putInInbox } from "./helpers/fixtures.ts";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { deleteProcessed, drainInbox, ensureDirs, listProcessed, watchInbox, type InboxDirs, type InboxEvent } from "../src/server/inbox.ts";
@@ -14,7 +15,7 @@ async function setup(): Promise<InboxDirs> {
 
 test("正しい通知は processed/ へ、誤った通知は rejected/ へ移し、.json 以外は触らない", async () => {
   const dirs = await setup();
-  await cp("fixtures/inbox", dirs.inboxDir, { recursive: true });
+  await putInInbox(dirs.inboxDir, await notificationFixtures());
   await writeFile(join(dirs.inboxDir, "broken.json"), "{");
   await writeFile(
     join(dirs.inboxDir, "wrong-name.json"),
@@ -37,7 +38,7 @@ test("正しい通知は processed/ へ、誤った通知は rejected/ へ移し
 
 test("履歴は新しい順で、件数を絞れる", async () => {
   const dirs = await setup();
-  await cp("fixtures/inbox", dirs.inboxDir, { recursive: true });
+  await putInInbox(dirs.inboxDir, await notificationFixtures());
   await drainInbox(dirs);
   const items = await listProcessed(dirs, 3);
   assert.equal(items.length, 3);
@@ -62,14 +63,14 @@ test("監視中に置かれた通知を拾う", async () => {
       200,
     );
   });
-  await cp("fixtures/inbox/0b6f3c1e-0d55-4b8e-9a5c-1f0a2b3c4d05.json", join(dirs.inboxDir, "0b6f3c1e-0d55-4b8e-9a5c-1f0a2b3c4d05.json"));
+  await putInInbox(dirs.inboxDir, ["fixtures/agent-cron/notifications/job_succeeded.json"]);
   await done;
   assert.equal(got[0]?.kind, "accepted");
 });
 
 test("処理済みの通知を id で消せ、ないものは数えず、uuid でない id は受け付けない", async () => {
   const dirs = await setup();
-  await cp("fixtures/inbox", dirs.inboxDir, { recursive: true });
+  await putInInbox(dirs.inboxDir, await notificationFixtures());
   await drainInbox(dirs);
   const [a, b] = await listProcessed(dirs, 2);
   const missing = "22222222-2222-4222-8222-222222222222";

@@ -12,7 +12,7 @@
 - `src/shared/`：境界のJSONのスキーマ（zod）
 - `src/server/`：API（Hono）、status.json の読み込み、通知の受け取り、ログインの起動
 - `src/web/`：画面（Preact）。サーバーの経路の型を `hc<AppType>` で受け取る
-- `fixtures/`：取り決めから作ったサンプルのJSON。書く側のリポジトリにサンプルができたら、その写しに置き換える
+- `fixtures/`：境界のJSONのサンプル。session-manager の分は書く側の `samples/` の写し、agent-cron の分は取り決めから自作した仮のもの（`fixtures/README.md`）
 
 ## 境界のJSONは読むたびに検証する
 
