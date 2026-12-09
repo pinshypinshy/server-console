@@ -129,3 +129,12 @@ input[type="checkbox"] { width: 20px; height: 20px; margin: 0; accent-color: var
 .tab svg { width: 26px; height: 26px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .tab[aria-current="page"] { color: var(--accent); }
 .tab:active { opacity: 1; }
+
+/* セグメントコントロール。同じ一覧の絞り込みに使う。 */
+.segmented { display: flex; gap: 2px; padding: 2px; margin: 0 0 12px; border-radius: 9px; background: var(--btn); }
+.segmented button {
+  flex: 1; min-height: 30px; padding: 4px 8px; border-radius: 7px;
+  font-size: 13px; font-weight: 500; background: none; color: var(--text);
+}
+.segmented button[aria-selected="true"] { background: var(--card); font-weight: 600; box-shadow: 0 1px 3px rgb(0 0 0 / 0.12); }
+.segmented button:active { opacity: 1; }

@@ -405,8 +405,16 @@ function Push() {
   );
 }
 
+const notificationFilters = [
+  { id: "all", label: "すべて" },
+  { id: "session-manager", label: "ログイン" },
+  { id: "agent-cron", label: "予約作業" },
+] as const satisfies readonly { id: "all" | BoundaryNotification["source"]; label: string }[];
+type NotificationFilter = (typeof notificationFilters)[number]["id"];
+
 function Notifications({ active }: { active: boolean }) {
   const [items, setItems] = useState<BoundaryNotification[] | null>(null);
+  const [filter, setFilter] = useState<NotificationFilter>("all");
   // タブを開くたびに読み直す（開いている間に届いた通知も出す）
   useEffect(() => {
     if (!active) return;
@@ -416,13 +424,23 @@ function Notifications({ active }: { active: boolean }) {
     })();
   }, [active]);
   if (items === null) return null;
+  const shown = filter === "all" ? items : items.filter((n) => n.source === filter);
   return (
+    <>
+      {/* 同じ通知の一覧を、どこから来たかで絞り込む */}
+      <div class="segmented" role="tablist">
+        {notificationFilters.map((f) => (
+          <button key={f.id} role="tab" aria-selected={filter === f.id} onClick={() => setFilter(f.id)}>
+            {f.label}
+          </button>
+        ))}
+      </div>
     <section class="card">
-      {items.length === 0 ? (
+      {shown.length === 0 ? (
         <p class="muted">まだない</p>
       ) : (
         <ul class="list">
-          {items.map((n) => (
+          {shown.map((n) => (
             <li key={n.id} class={`sev-${n.severity}`}>
               <div class="row">
                 <span class="n-title grow">{n.title}</span>
@@ -436,6 +454,7 @@ function Notifications({ active }: { active: boolean }) {
         </ul>
       )}
     </section>
+    </>
   );
 }
 
