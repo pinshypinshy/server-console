@@ -15,3 +15,13 @@ await build({
   minify: true,
   sourcemap: true,
 });
+// Service Worker は画面と別のファイルにする（登録する範囲がサイト全体になるよう、最上位に置く）。
+await build({
+  entryPoints: ["src/web/sw.ts"],
+  outfile: "dist/web/sw.js",
+  bundle: true,
+  // 古典的なスクリプトとして登録する（module の Service Worker に頼らない）。
+  format: "iife",
+  target: "safari16.4",
+  minify: true,
+});

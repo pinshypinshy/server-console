@@ -134,6 +134,7 @@ function Home({ onLogout }: { onLogout: () => void }) {
     <main>
       <h1>server-console</h1>
       <Sites />
+      <Push />
       <Notifications />
       <section>
         {adding ? <Register bootstrap={false} onDone={() => setAdding(false)} /> : <button onClick={() => setAdding(true)}>パスキーを追加</button>}
@@ -201,6 +202,101 @@ function Sites() {
         選んだサイトにログイン
       </button>
       <button onClick={() => void load()}>更新</button>
+      {message && <p>{message}</p>}
+    </section>
+  );
+}
+
+function urlBase64ToBytes(s: string): Uint8Array<ArrayBuffer> {
+  const b64 = (s + "=".repeat((4 - (s.length % 4)) % 4)).replace(/-/g, "+").replace(/_/g, "/");
+  const bin = atob(b64);
+  const out = new Uint8Array(new ArrayBuffer(bin.length));
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
+type PushState = "unsupported" | "loading" | "off" | "on" | "denied";
+
+/**
+ * プッシュ通知の購読。iOS ではホーム画面に追加した Web アプリでだけ使え、許可の確認はボタンを押したときにしか出せない
+ * （WebKit のブログ）。そのため、購読はボタンから始める。
+ */
+function Push() {
+  const [state, setState] = useState<PushState>("loading");
+  const [message, setMessage] = useState<string | null>(null);
+
+  const supported = "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
+
+  useEffect(() => {
+    if (!supported) return setState("unsupported");
+    void (async () => {
+      const reg = await navigator.serviceWorker.register("/sw.js");
+      const sub = await reg.pushManager.getSubscription();
+      setState(Notification.permission === "denied" ? "denied" : sub ? "on" : "off");
+    })().catch((e) => setMessage(String(e)));
+  }, [supported]);
+
+  const subscribe = async () => {
+    setMessage(null);
+    try {
+      const permission = await Notification.requestPermission();
+      if (permission !== "granted") return setState(permission === "denied" ? "denied" : "off");
+      const keyRes = await client.api.push.key.$get();
+      if (!keyRes.ok) return setMessage(await errorText(keyRes));
+      const { publicKey } = await keyRes.json();
+      const reg = await navigator.serviceWorker.ready;
+      const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: urlBase64ToBytes(publicKey) });
+      const json = sub.toJSON();
+      const res = await client.api.push.subscribe.$post({
+        json: { subscription: { endpoint: sub.endpoint, keys: { p256dh: json.keys?.p256dh ?? "", auth: json.keys?.auth ?? "" } } },
+      });
+      if (!res.ok) {
+        await sub.unsubscribe();
+        return setMessage(await errorText(res));
+      }
+      setState("on");
+    } catch (e) {
+      setMessage(e instanceof Error ? e.message : String(e));
+    }
+  };
+
+  const unsubscribe = async () => {
+    setMessage(null);
+    const reg = await navigator.serviceWorker.ready;
+    const sub = await reg.pushManager.getSubscription();
+    if (sub) {
+      await client.api.push.unsubscribe.$post({ json: { endpoint: sub.endpoint } });
+      await sub.unsubscribe();
+    }
+    setState("off");
+  };
+
+  const test = async () => {
+    setMessage(null);
+    const res = await client.api.push.test.$post();
+    if (!res.ok) return setMessage(await errorText(res));
+    const { summary } = await res.json();
+    setMessage(
+      `送信 ${summary.sent} 件` +
+        (summary.removed > 0 ? `、解除済みを ${summary.removed} 件削除` : "") +
+        (summary.failed.length > 0 ? `、失敗：${summary.failed.map((f) => `${f.endpointHost}（${f.reason}）`).join("、")}` : ""),
+    );
+  };
+
+  return (
+    <section>
+      <h2>プッシュ通知</h2>
+      {state === "unsupported" && <p>この画面では使えない（iPhone ではホーム画面に追加して開く）</p>}
+      {state === "loading" && <p>確認中…</p>}
+      {state === "denied" && <p>通知が拒否されている。設定アプリの通知から、このアプリを許可する</p>}
+      {state === "off" && <button onClick={subscribe}>この端末で通知を受け取る</button>}
+      {state === "on" && (
+        <>
+          <p>この端末で受け取る設定になっている</p>
+          <button onClick={test}>テスト通知を送る</button>
+          <button onClick={unsubscribe}>受け取りをやめる</button>
+        </>
+      )}
       {message && <p>{message}</p>}
     </section>
   );
