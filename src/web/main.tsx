@@ -139,39 +139,64 @@ const tabs = [
   { id: "screen", label: "画面", title: "サーバーの画面", icon: "M3 5h18v11H3zM8 20h8M12 16v4" },
   { id: "files", label: "ファイル", title: "ダウンロード", icon: "M3 7h6l2 2h10v10H3zM12 12v5m-2.5-2.5L12 17l2.5-2.5" },
   { id: "notifications", label: "通知", title: "通知", icon: "M6 16V11a6 6 0 1 1 12 0v5l2 2H4zM10 21h4" },
-  { id: "settings", label: "設定", title: "設定", icon: "M4 6h16M4 12h16M4 18h16M9 4v4M15 10v4M7 16v4" },
 ] as const;
 type TabId = (typeof tabs)[number]["id"];
+// 設定はたまにしか使わないので、タブにせず、見出しの右のボタンから開く
+type View = TabId | "settings";
 
-// 開いているタブは URL の # に残す（開き直しても同じタブに戻る）
-function tabFromHash(): TabId {
+// 開いている画面は URL の # に残す（開き直しても同じ画面に戻る）
+function viewFromHash(): View {
   const h = location.hash.slice(1);
+  if (h === "settings") return "settings";
   return tabs.find((t) => t.id === h)?.id ?? "sites";
 }
 
+const gearIcon =
+  "M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z";
+
 function Home({ onLogout }: { onLogout: () => void }) {
-  const [tab, setTab] = useState<TabId>(tabFromHash);
+  const [view, setView] = useState<View>(viewFromHash);
+  // 設定を閉じたときに戻るタブ
+  const [lastTab, setLastTab] = useState<TabId>(() => {
+    const v = viewFromHash();
+    return v === "settings" ? "sites" : v;
+  });
   const [adding, setAdding] = useState(false);
   useEffect(() => {
-    const on = () => setTab(tabFromHash());
+    const on = () => setView(viewFromHash());
     addEventListener("hashchange", on);
     return () => removeEventListener("hashchange", on);
   }, []);
-  const select = (id: TabId) => {
+  const select = (id: View) => {
     history.replaceState(null, "", `#${id}`);
-    setTab(id);
+    if (id !== "settings") setLastTab(id);
+    setView(id);
     scrollTo(0, 0);
   };
+  const tab = view;
   const logout = async () => {
     await client.auth.logout.$post();
     onLogout();
   };
   // タブを切り替えても、撮ったスクショや開いたフォルダが消えないよう、全部を描いたまま隠す
-  const pane = (id: TabId) => ({ hidden: tab !== id });
+  const pane = (id: View) => ({ hidden: tab !== id });
   return (
     <>
       <main class="app with-tabbar">
-        <h1>{tabs.find((t) => t.id === tab)?.title}</h1>
+        <header class="navbar">
+          <h1>{view === "settings" ? "設定" : tabs.find((t) => t.id === view)?.title}</h1>
+          {view === "settings" ? (
+            <button class="link" onClick={() => select(lastTab)}>
+              完了
+            </button>
+          ) : (
+            <button class="icon" aria-label="設定" onClick={() => select("settings")}>
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d={gearIcon} />
+              </svg>
+            </button>
+          )}
+        </header>
         <div {...pane("sites")}>
           <Sites />
         </div>
@@ -198,7 +223,7 @@ function Home({ onLogout }: { onLogout: () => void }) {
       </main>
       <nav class="tabbar">
         {tabs.map((t) => (
-          <button key={t.id} class="tab" aria-current={tab === t.id ? "page" : undefined} onClick={() => select(t.id)}>
+          <button key={t.id} class="tab" aria-current={(view === "settings" ? lastTab : view) === t.id ? "page" : undefined} onClick={() => select(t.id)}>
             <svg viewBox="0 0 24 24" aria-hidden="true">
               <path d={t.icon} />
             </svg>
