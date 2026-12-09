@@ -11,7 +11,8 @@ export async function readStatus(file: string): Promise<StatusReadResult> {
     text = await readFile(file, "utf8");
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code === "ENOENT") {
-      return { ok: false, error: { kind: "missing", message: `${file} がない` } };
+      // 場所（ユーザー名を含むパス）は画面に出さない。
+      return { ok: false, error: { kind: "missing", message: "status.json がない（session-manager がまだ書き出していない）" } };
     }
     throw e;
   }

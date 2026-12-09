@@ -134,3 +134,13 @@ test("パスキーの応答の形でなければ 400", async () => {
   });
   assert.equal(res.status, 400);
 });
+
+test("画面に返すエラーに、サーバーのファイルの場所を含めない", async () => {
+  const auth = await enabledAuth();
+  const app = createApp(deps(auth, { readStatus: () => readStatus("/nonexistent-dir/status.json") }));
+  const cookie = await registerFirst(app, auth.service);
+  const text = await (await app.request("/api/sites", { headers: { cookie } })).text();
+  assert.equal(text.includes("/nonexistent-dir"), false);
+  const disabled = await createApp(deps({ kind: "disabled", reason: "/secret/path がない" })).request("/api/sites");
+  assert.equal((await disabled.text()).includes("/secret/path"), false);
+});
