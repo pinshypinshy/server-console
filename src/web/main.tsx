@@ -415,16 +415,45 @@ type NotificationFilter = (typeof notificationFilters)[number]["id"];
 function Notifications({ active }: { active: boolean }) {
   const [items, setItems] = useState<BoundaryNotification[] | null>(null);
   const [filter, setFilter] = useState<NotificationFilter>("all");
+  // 編集中だけ、選ぶ欄と削除のボタンを出す（iOS の「編集」と同じ形。ふだんの一覧で押し間違えて消さないように）
+  const [editing, setEditing] = useState(false);
+  const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
+  const [error, setError] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    const res = await client.api.notifications.$get();
+    if (res.ok) setItems((await res.json()).notifications);
+  }, []);
   // タブを開くたびに読み直す（開いている間に届いた通知も出す）
   useEffect(() => {
     if (!active) return;
-    void (async () => {
-      const res = await client.api.notifications.$get();
-      if (res.ok) setItems((await res.json()).notifications);
-    })();
+    void load();
+  }, [active, load]);
+  useEffect(() => {
+    if (!active) setEditing(false);
   }, [active]);
+  useEffect(() => setSelected(new Set()), [editing, filter]);
+
   if (items === null) return null;
   const shown = filter === "all" ? items : items.filter((n) => n.source === filter);
+
+  const toggle = (id: string) => {
+    const next = new Set(selected);
+    if (next.has(id)) next.delete(id);
+    else next.add(id);
+    setSelected(next);
+  };
+  const allSelected = shown.length > 0 && shown.every((n) => selected.has(n.id));
+  const remove = async () => {
+    setError(null);
+    // 消した通知は戻せないので、件数を見せて確かめる
+    if (!confirm(`${selected.size} 件の通知を削除する（元に戻せない）`)) return;
+    const res = await client.api.notifications.delete.$post({ json: { ids: [...selected] } });
+    if (!res.ok) return setError(await errorText(res));
+    setEditing(false);
+    await load();
+  };
+
   return (
     <>
       {/* 同じ通知の一覧を、どこから来たかで絞り込む */}
@@ -435,25 +464,57 @@ function Notifications({ active }: { active: boolean }) {
           </button>
         ))}
       </div>
-    <section class="card">
-      {shown.length === 0 ? (
-        <p class="muted">まだない</p>
-      ) : (
-        <ul class="list">
-          {shown.map((n) => (
-            <li key={n.id} class={`sev-${n.severity}`}>
-              <div class="row">
-                <span class="n-title grow">{n.title}</span>
-                <time class="muted" dateTime={n.createdAt}>
-                  {new Date(n.createdAt).toLocaleString("ja-JP", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" })}
-                </time>
-              </div>
-              {n.body && <div class="n-body">{n.body}</div>}
-            </li>
-          ))}
-        </ul>
+      <div class="toolbar">
+        {editing ? (
+          <>
+            <button class="link" onClick={() => setSelected(allSelected ? new Set() : new Set(shown.map((n) => n.id)))}>
+              {allSelected ? "選択を解除" : "すべて選択"}
+            </button>
+            <button class="link" onClick={() => setEditing(false)}>
+              完了
+            </button>
+          </>
+        ) : (
+          <>
+            <span />
+            <button class="link" onClick={() => setEditing(true)} disabled={shown.length === 0}>
+              編集
+            </button>
+          </>
+        )}
+      </div>
+      <section class="card">
+        {shown.length === 0 ? (
+          <p class="muted">まだない</p>
+        ) : (
+          <ul class="list">
+            {shown.map((n) => (
+              <li key={n.id} class={`sev-${n.severity}`}>
+                <label class={editing ? "check" : undefined}>
+                  {editing && <input type="checkbox" checked={selected.has(n.id)} onChange={() => toggle(n.id)} />}
+                  <span class="grow">
+                    <span class="row">
+                      <span class="n-title grow">{n.title}</span>
+                      <time class="muted" dateTime={n.createdAt}>
+                        {new Date(n.createdAt).toLocaleString("ja-JP", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" })}
+                      </time>
+                    </span>
+                    {n.body && <span class="n-body">{n.body}</span>}
+                  </span>
+                </label>
+              </li>
+            ))}
+          </ul>
+        )}
+        {error && <p class="error" role="alert">{error}</p>}
+      </section>
+      {editing && (
+        <div class="actions">
+          <button class="danger" onClick={remove} disabled={selected.size === 0}>
+            {selected.size > 0 ? `${selected.size} 件を削除` : "削除"}
+          </button>
+        </div>
       )}
-    </section>
     </>
   );
 }

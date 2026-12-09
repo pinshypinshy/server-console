@@ -138,3 +138,8 @@ input[type="checkbox"] { width: 20px; height: 20px; margin: 0; accent-color: var
 }
 .segmented button[aria-selected="true"] { background: var(--card); font-weight: 600; box-shadow: 0 1px 3px rgb(0 0 0 / 0.12); }
 .segmented button:active { opacity: 1; }
+
+.toolbar { display: flex; justify-content: space-between; align-items: center; margin: 0 4px 8px; min-height: 24px; }
+button.danger { background: var(--err); color: #fff; }
+.n-body { display: -webkit-box; }
+label:not(.check) > .grow { display: block; }
