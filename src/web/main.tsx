@@ -1,8 +1,14 @@
 import { render } from "preact";
-import { useEffect, useState } from "preact/hooks";
+import { useCallback, useEffect, useState } from "preact/hooks";
 import { hc } from "hono/client";
+import {
+  startAuthentication,
+  startRegistration,
+  type PublicKeyCredentialCreationOptionsJSON,
+  type PublicKeyCredentialRequestOptionsJSON,
+} from "@simplewebauthn/browser";
 import type { AppType } from "../server/app.ts";
-import type { Site, SiteState } from "../shared/boundary.ts";
+import type { BoundaryNotification, Site, SiteState } from "../shared/boundary.ts";
 
 const client = hc<AppType>("/");
 
@@ -15,36 +21,219 @@ const stateLabel: Record<SiteState, string> = {
   unknown: "未確認",
 };
 
-function SiteList() {
+// サーバーが返す options は、ライブラリが JSON として作った値（*JSON 型）をそのまま送ったもの。
+// hono の型は JSON にしたときの型を推し量るが、拡張（prf）の BufferSource を正しく表せないので、ここでだけ型を戻す。
+// 中身を作り変えているわけではない。
+const asRequestOptions = (o: unknown) => o as PublicKeyCredentialRequestOptionsJSON;
+const asCreationOptions = (o: unknown) => o as PublicKeyCredentialCreationOptionsJSON;
+
+async function errorText(res: Response): Promise<string> {
+  try {
+    const body = (await res.json()) as { error?: string };
+    return body.error ?? `HTTP ${res.status}`;
+  } catch {
+    return `HTTP ${res.status}`;
+  }
+}
+
+type Me = { kind: "loading" } | { kind: "unavailable"; message: string } | { kind: "ready"; authenticated: boolean; hasCredentials: boolean };
+
+function App() {
+  const [me, setMe] = useState<Me>({ kind: "loading" });
+  const refresh = useCallback(async () => {
+    const res = await client.auth.me.$get();
+    if (!res.ok) {
+      setMe({ kind: "unavailable", message: await errorText(res) });
+      return;
+    }
+    setMe({ kind: "ready", ...(await res.json()) });
+  }, []);
+  useEffect(() => void refresh(), [refresh]);
+
+  if (me.kind === "loading") return <p>読み込み中…</p>;
+  if (me.kind === "unavailable") return <p role="alert">{me.message}</p>;
+  if (!me.authenticated) {
+    return me.hasCredentials ? <Login onDone={refresh} /> : <Register bootstrap onDone={refresh} />;
+  }
+  return <Home onLogout={refresh} />;
+}
+
+function Login({ onDone }: { onDone: () => void }) {
+  const [error, setError] = useState<string | null>(null);
+  const login = async () => {
+    setError(null);
+    try {
+      const opt = await client.auth.login.options.$post();
+      if (!opt.ok) return setError(await errorText(opt));
+      const { options } = await opt.json();
+      const response = await startAuthentication({ optionsJSON: asRequestOptions(options) });
+      const ver = await client.auth.login.verify.$post({ json: { response } });
+      if (!ver.ok) return setError(await errorText(ver));
+      onDone();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  };
+  return (
+    <main>
+      <h1>server-console</h1>
+      <button onClick={login}>パスキーでログイン</button>
+      {error && <p role="alert">{error}</p>}
+    </main>
+  );
+}
+
+/** bootstrap=true は最初の1つ（登録コードが要る）。false はログイン済みで、この端末のパスキーを足す。 */
+function Register({ bootstrap, onDone }: { bootstrap: boolean; onDone: () => void }) {
+  const [code, setCode] = useState("");
+  const [label, setLabel] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const register = async () => {
+    setError(null);
+    try {
+      const codePart = bootstrap ? { code } : {};
+      const opt = await client.auth.register.options.$post({ json: codePart });
+      if (!opt.ok) return setError(await errorText(opt));
+      const { options } = await opt.json();
+      const response = await startRegistration({ optionsJSON: asCreationOptions(options) });
+      const ver = await client.auth.register.verify.$post({ json: { ...codePart, label, response } });
+      if (!ver.ok) return setError(await errorText(ver));
+      onDone();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  };
+  return (
+    <section>
+      <h2>{bootstrap ? "最初のパスキーを登録" : "この端末のパスキーを追加"}</h2>
+      {bootstrap && (
+        <label>
+          登録コード（サーバーのログに出る）
+          <input value={code} onInput={(e) => setCode(e.currentTarget.value)} autocomplete="one-time-code" />
+        </label>
+      )}
+      <label>
+        端末の名前
+        <input value={label} onInput={(e) => setLabel(e.currentTarget.value)} placeholder="例：phone" />
+      </label>
+      <button onClick={register} disabled={label.trim() === "" || (bootstrap && code.trim() === "")}>
+        登録
+      </button>
+      {error && <p role="alert">{error}</p>}
+    </section>
+  );
+}
+
+function Home({ onLogout }: { onLogout: () => void }) {
+  const [adding, setAdding] = useState(false);
+  const logout = async () => {
+    await client.auth.logout.$post();
+    onLogout();
+  };
+  return (
+    <main>
+      <h1>server-console</h1>
+      <Sites />
+      <Notifications />
+      <section>
+        {adding ? <Register bootstrap={false} onDone={() => setAdding(false)} /> : <button onClick={() => setAdding(true)}>パスキーを追加</button>}
+        <button onClick={logout}>ログアウト</button>
+      </section>
+    </main>
+  );
+}
+
+function Sites() {
   const [sites, setSites] = useState<Site[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
+  const [message, setMessage] = useState<string | null>(null);
 
+  const load = useCallback(async () => {
+    const res = await client.api.sites.$get();
+    if (!res.ok) return setError(await errorText(res));
+    const body = await res.json();
+    if (body.ok) {
+      setSites(body.sites);
+      setError(null);
+    } else setError(body.error.message);
+  }, []);
+  useEffect(() => void load(), [load]);
+
+  const toggle = (id: string) => {
+    const next = new Set(selected);
+    if (next.has(id)) next.delete(id);
+    else next.add(id);
+    setSelected(next);
+  };
+
+  const login = async () => {
+    setMessage(null);
+    const res = await client.api.login.$post({ json: { siteIds: [...selected] } });
+    if (!res.ok) return setMessage(await errorText(res));
+    const body = await res.json();
+    const failed = body.results.filter((r) => !r.ok);
+    setMessage(failed.length === 0 ? "ログインを始めた。終わったら通知が届く" : `起動できなかった：${failed.map((f) => f.siteId).join("、")}`);
+    setSelected(new Set());
+    void load();
+  };
+
+  return (
+    <section>
+      <h2>ログイン状態</h2>
+      {error && <p role="alert">{error}</p>}
+      {sites === null ? (
+        !error && <p>読み込み中…</p>
+      ) : (
+        <ul>
+          {sites.map((s) => (
+            <li key={s.id}>
+              <label>
+                <input type="checkbox" checked={selected.has(s.id)} onChange={() => toggle(s.id)} />
+                {s.displayName}：{stateLabel[s.state]}
+              </label>
+              {s.lastError && <small>（{s.lastError}）</small>}
+            </li>
+          ))}
+        </ul>
+      )}
+      <button onClick={login} disabled={selected.size === 0}>
+        選んだサイトにログイン
+      </button>
+      <button onClick={() => void load()}>更新</button>
+      {message && <p>{message}</p>}
+    </section>
+  );
+}
+
+function Notifications() {
+  const [items, setItems] = useState<BoundaryNotification[] | null>(null);
   useEffect(() => {
     void (async () => {
-      const res = await client.api.sites.$get();
-      if (!res.ok) {
-        setError(`HTTP ${res.status}`);
-        return;
-      }
-      const body = await res.json();
-      if (body.ok) setSites(body.sites);
-      else setError(body.error.message);
+      const res = await client.api.notifications.$get();
+      if (res.ok) setItems((await res.json()).notifications);
     })();
   }, []);
-
-  if (error !== null) return <p role="alert">{error}</p>;
-  if (sites === null) return <p>読み込み中…</p>;
+  if (items === null) return null;
   return (
-    <ul>
-      {sites.map((s) => (
-        <li key={s.id}>
-          {s.displayName}：{stateLabel[s.state]}
-        </li>
-      ))}
-    </ul>
+    <section>
+      <h2>通知</h2>
+      {items.length === 0 ? (
+        <p>まだない</p>
+      ) : (
+        <ul>
+          {items.map((n) => (
+            <li key={n.id}>
+              <strong>{n.title}</strong> <time dateTime={n.createdAt}>{new Date(n.createdAt).toLocaleString("ja-JP")}</time>
+              <div>{n.body}</div>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
   );
 }
 
 const root = document.getElementById("app");
 if (root === null) throw new Error("#app がない");
-render(<SiteList />, root);
+render(<App />, root);
