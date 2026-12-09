@@ -61,6 +61,25 @@
 - Tailscale Serve が付けるユーザーのヘッダー（`Tailscale-User-Login`）は、設定の `allowedTailscaleLogins` があるときだけ、追加の確認に使う。Serve はクライアントが付けた同じ名前のヘッダーを消すので、tailnet の別の利用者や共有先は弾ける。同じマシンのプロセスは 127.0.0.1 に直接つないでヘッダーを偽れるので、それだけでは認証にならない
 - 画面とテストでは、パスキーの暗号の検証そのものはライブラリに任せる。テストでは、サービスが渡す期待値（チャレンジ・origin・RP ID・ユーザーの確認）と、結果の扱いを確かめる
 
+## プッシュ通知
+
+- Web Push（Push API、Service Worker、VAPID）で送る。iOS ではホーム画面に追加した Web アプリでだけ使え、許可の確認はユーザーの操作からしか出せない（WebKit のブログ）。そのため購読は画面のボタンから始める
+- 届いたプッシュには必ず通知を出す（iOS は表示しないプッシュを許さず、続けると購読を取り消す）。Service Worker は中身を読めなくても通知を出す
+- Declarative Web Push（iOS 18.4 以降）は使わない。従来の Service Worker の方式は iOS 16.4 から動き、両方を混ぜたときの挙動を確かめていないため
+- VAPID の鍵と購読情報は `~/Library/Application Support/server-console/push.json` に、本人だけが読み書きできる権限で置く。鍵は初回に作る。作り直すと、すべての端末で購読し直しになる
+- VAPID の subject は画面の origin（https）にする。メールアドレスを書かずに済ませるため
+- 購読の送り先は、既知のプッシュサービス（Apple、Google、Mozilla、Microsoft）の https だけを受け付ける。ログインした画面から任意のURLを登録させると、サーバーに内部のURLへ送信させる入口になるため
+- 送り先が 404・410 を返したら、端末側で解除されたとして購読を消す。ほかの失敗は購読を残し、ログに出す
+- プッシュの中身の型は `src/shared/push-payload.ts`。Service Worker は Node の型を持たないので、`tsconfig.sw.json` で別に型を検査する
+
+## 常に動かす（LaunchAgent）
+
+- ラベル `com.yuki.server-console` の LaunchAgent で動かす。ログインしたユーザーのセッション（gui ドメイン）で動くので、あとで画面のスクショを撮るときにも同じ経路を使える
+- plist は `scripts/launchagent.ts print` で作る。launchd は `~` を展開しないので、パスはすべて絶対パスにする。ラベルは定数で、引数から受け取らない
+- スクリプトは plist を標準出力に出すだけで、置く・読み込むのは手で行う（リポジトリの外への書き込みを、気づかないうちに起こさないため）
+- KeepAlive で、落ちたら起動し直す。設定が壊れていて起動に失敗し続けても、launchd が間隔をあける
+- 画面の静的ファイルの場所は、起動したフォルダではなく `main.ts` からの位置で決める
+
 ## ライブラリ
 
 依存は最小限にする（サプライチェーン対策）。
