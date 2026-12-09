@@ -134,29 +134,79 @@ function Register({ bootstrap, onDone }: { bootstrap: boolean; onDone: () => voi
   );
 }
 
+const tabs = [
+  { id: "sites", label: "ログイン", title: "ログイン状態", icon: "M12 3a4 4 0 1 1 0 8 4 4 0 0 1 0-8zm-7 17c0-3.9 3.1-7 7-7s7 3.1 7 7" },
+  { id: "screen", label: "画面", title: "サーバーの画面", icon: "M3 5h18v11H3zM8 20h8M12 16v4" },
+  { id: "files", label: "ファイル", title: "ダウンロード", icon: "M3 7h6l2 2h10v10H3zM12 12v5m-2.5-2.5L12 17l2.5-2.5" },
+  { id: "notifications", label: "通知", title: "通知", icon: "M6 16V11a6 6 0 1 1 12 0v5l2 2H4zM10 21h4" },
+  { id: "settings", label: "設定", title: "設定", icon: "M4 6h16M4 12h16M4 18h16M9 4v4M15 10v4M7 16v4" },
+] as const;
+type TabId = (typeof tabs)[number]["id"];
+
+// 開いているタブは URL の # に残す（開き直しても同じタブに戻る）
+function tabFromHash(): TabId {
+  const h = location.hash.slice(1);
+  return tabs.find((t) => t.id === h)?.id ?? "sites";
+}
+
 function Home({ onLogout }: { onLogout: () => void }) {
+  const [tab, setTab] = useState<TabId>(tabFromHash);
   const [adding, setAdding] = useState(false);
+  useEffect(() => {
+    const on = () => setTab(tabFromHash());
+    addEventListener("hashchange", on);
+    return () => removeEventListener("hashchange", on);
+  }, []);
+  const select = (id: TabId) => {
+    history.replaceState(null, "", `#${id}`);
+    setTab(id);
+    scrollTo(0, 0);
+  };
   const logout = async () => {
     await client.auth.logout.$post();
     onLogout();
   };
+  // タブを切り替えても、撮ったスクショや開いたフォルダが消えないよう、全部を描いたまま隠す
+  const pane = (id: TabId) => ({ hidden: tab !== id });
   return (
-    <main class="app">
-      <h1>server-console</h1>
-      <Sites />
-      <Screenshot />
-      <Files />
-      <Notifications />
-      <Push />
-      {adding && <Register bootstrap={false} onDone={() => setAdding(false)} />}
-      <section class="card">
-        <h2>アカウント</h2>
-        <div class="actions">
-          {!adding && <button onClick={() => setAdding(true)}>パスキーを追加</button>}
-          <button onClick={logout}>ログアウト</button>
+    <>
+      <main class="app with-tabbar">
+        <h1>{tabs.find((t) => t.id === tab)?.title}</h1>
+        <div {...pane("sites")}>
+          <Sites />
         </div>
-      </section>
-    </main>
+        <div {...pane("screen")}>
+          <Screenshot />
+        </div>
+        <div {...pane("files")}>
+          <Files />
+        </div>
+        <div {...pane("notifications")}>
+          <Notifications active={tab === "notifications"} />
+        </div>
+        <div {...pane("settings")}>
+          <Push />
+          {adding && <Register bootstrap={false} onDone={() => setAdding(false)} />}
+          <section class="card">
+            <h2>アカウント</h2>
+            <div class="actions">
+              {!adding && <button onClick={() => setAdding(true)}>パスキーを追加</button>}
+              <button onClick={logout}>ログアウト</button>
+            </div>
+          </section>
+        </div>
+      </main>
+      <nav class="tabbar">
+        {tabs.map((t) => (
+          <button key={t.id} class="tab" aria-current={tab === t.id ? "page" : undefined} onClick={() => select(t.id)}>
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d={t.icon} />
+            </svg>
+            <span>{t.label}</span>
+          </button>
+        ))}
+      </nav>
+    </>
   );
 }
 
@@ -197,7 +247,6 @@ function Sites() {
 
   return (
     <section class="card">
-      <h2>ログイン状態</h2>
       {error && <p class="muted">{error}</p>}
       {sites === null ? (
         !error && <p class="muted">読み込み中…</p>
@@ -331,18 +380,19 @@ function Push() {
   );
 }
 
-function Notifications() {
+function Notifications({ active }: { active: boolean }) {
   const [items, setItems] = useState<BoundaryNotification[] | null>(null);
+  // タブを開くたびに読み直す（開いている間に届いた通知も出す）
   useEffect(() => {
+    if (!active) return;
     void (async () => {
       const res = await client.api.notifications.$get();
       if (res.ok) setItems((await res.json()).notifications);
     })();
-  }, []);
+  }, [active]);
   if (items === null) return null;
   return (
     <section class="card">
-      <h2>通知</h2>
       {items.length === 0 ? (
         <p class="muted">まだない</p>
       ) : (
@@ -389,7 +439,6 @@ function Screenshot() {
 
   return (
     <section class="card">
-      <h2>サーバーの画面</h2>
       <button class={src ? "" : "primary"} onClick={take} disabled={busy}>
         {busy ? "撮影中…" : src ? "撮り直す" : "スクショを撮る"}
       </button>
@@ -448,7 +497,6 @@ function Files() {
   if (roots === null) return null;
   return (
     <section class="card">
-      <h2>ダウンロード</h2>
       {roots.length === 0 ? (
         <p class="muted">公開しているフォルダはない（設定の downloadRoots）</p>
       ) : (
