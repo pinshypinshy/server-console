@@ -1,0 +1,8 @@
+{
+  "permissions": {
+    "deny": [
+      "Edit(~/dev/session-manager/**)",
+      "Edit(~/dev/agent-cron/**)"
+    ]
+  }
+}
