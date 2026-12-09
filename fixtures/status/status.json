@@ -1,0 +1,53 @@
+{
+  "schemaVersion": 1,
+  "sites": [
+    {
+      "id": "example-sso",
+      "displayName": "Example SSO",
+      "state": "logged_in",
+      "lastCheckedAt": "2026-01-15T09:12:30+09:00",
+      "lastLoginAt": "2026-01-15T03:40:02+09:00",
+      "lastError": null
+    },
+    {
+      "id": "example-mypage",
+      "displayName": "Example マイページ",
+      "state": "logged_out",
+      "lastCheckedAt": "2026-01-15T09:05:11+09:00",
+      "lastLoginAt": "2026-01-14T21:00:45+09:00",
+      "lastError": null
+    },
+    {
+      "id": "example-portal",
+      "displayName": "Example Portal",
+      "state": "logging_in",
+      "lastCheckedAt": "2026-01-15T09:13:00+09:00",
+      "lastLoginAt": null,
+      "lastError": null
+    },
+    {
+      "id": "example-shop-2",
+      "displayName": "Example Shop 2",
+      "state": "failed",
+      "lastCheckedAt": "2026-01-15T08:50:00+09:00",
+      "lastLoginAt": "2026-01-10T12:00:00+09:00",
+      "lastError": "ログイン後のページに移らなかった"
+    },
+    {
+      "id": "example-captcha",
+      "displayName": "Example Captcha",
+      "state": "needs_human",
+      "lastCheckedAt": "2026-01-15T08:30:00+09:00",
+      "lastLoginAt": "2026-01-12T07:20:00+09:00",
+      "lastError": "レシピにない画面が出た"
+    },
+    {
+      "id": "example-new",
+      "displayName": "Example New",
+      "state": "unknown",
+      "lastCheckedAt": null,
+      "lastLoginAt": null,
+      "lastError": null
+    }
+  ]
+}

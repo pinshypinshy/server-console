@@ -1,0 +1,1 @@
+{"schemaVersion":1,"id":"0b6f3c1e-0d55-4b8e-9a5c-1f0a2b3c4d06","source":"agent-cron","kind":"job_failed","severity":"error","title":"予約 example-job：失敗","body":"エージェントが0以外の終了コードで終わりました。","createdAt":"2026-01-15T10:01:00+09:00"}

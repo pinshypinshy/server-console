@@ -1,0 +1,1 @@
+{"schemaVersion":1,"id":"0b6f3c1e-0d55-4b8e-9a5c-1f0a2b3c4d07","source":"agent-cron","kind":"job_stopped_logged_out","severity":"warning","title":"予約 example-job：ログイン切れで停止","body":"作業先のページでログインが切れていたため止めました。","createdAt":"2026-01-15T10:00:10+09:00"}
