@@ -1,5 +1,8 @@
 {
   "rpId": "example-host.tail0000.ts.net",
   "origin": "https://example-host.tail0000.ts.net",
-  "allowedTailscaleLogins": ["someone@example.com"]
+  "allowedTailscaleLogins": ["someone@example.com"],
+  "downloadRoots": [
+    { "id": "shared", "name": "共有フォルダ", "path": "/Users/example/server-console-share" }
+  ]
 }

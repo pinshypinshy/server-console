@@ -9,6 +9,11 @@ import type { KickstartResult } from "./login.ts";
 import type { AuthService } from "./auth/service.ts";
 import { authRoutes, requireSession, tailscaleGate } from "./auth/routes.ts";
 import { pushSubscriptionSchema, type PushService } from "./push.ts";
+import { createReadStream } from "node:fs";
+import { Readable } from "node:stream";
+import type { DownloadRoot } from "./config.ts";
+import { contentDisposition, fileForDownload, listDir } from "./files.ts";
+import type { ScreenshotResult } from "./screenshot.ts";
 
 /**
  * 認証は必ず渡す。設定がないときは disabled を渡し、API と認証の経路はすべて 503 になる。
@@ -24,6 +29,9 @@ export type AppDeps = {
   kickstart: (siteIds: readonly string[], known: ReadonlySet<string>) => Promise<KickstartResult[]>;
   listNotifications: (limit: number) => Promise<BoundaryNotification[]>;
   push: Pick<PushService, "publicKey" | "subscriptionCount" | "subscribe" | "unsubscribe" | "sendAll">;
+  screenshot: { take: () => Promise<ScreenshotResult> };
+  /** 公開するフォルダ。空なら何も公開しない。 */
+  downloadRoots: readonly DownloadRoot[];
   now?: () => Date;
 };
 
@@ -70,9 +78,55 @@ function pushRoutes(deps: AppDeps) {
     });
 }
 
+const fileQuery = z.strictObject({ root: z.string(), path: z.string().default("") });
+
+function filesRoutes(deps: AppDeps) {
+  const findRoot = (id: string) => deps.downloadRoots.find((r) => r.id === id);
+  return new Hono()
+    .get("/roots", (c) =>
+      // 実際のパスは画面に出さない
+      c.json({ roots: deps.downloadRoots.map((r) => ({ id: r.id, name: r.name })) }, 200),
+    )
+    .get("/list", validator("query", (v, c) => {
+      const r = fileQuery.safeParse(v);
+      return r.success ? r.data : c.json({ error: "root と path を指定する" }, 400);
+    }), async (c) => {
+      const q = c.req.valid("query");
+      const root = findRoot(q.root);
+      if (!root) return c.json({ error: "見つからない" }, 404);
+      const r = await listDir(root, q.path);
+      if (!r.ok) return c.json({ error: r.error.message }, r.error.status);
+      return c.json({ entries: r.value }, 200);
+    })
+    .get("/download", validator("query", (v, c) => {
+      const r = fileQuery.safeParse(v);
+      return r.success ? r.data : c.json({ error: "root と path を指定する" }, 400);
+    }), async (c) => {
+      const q = c.req.valid("query");
+      const root = findRoot(q.root);
+      if (!root) return c.json({ error: "見つからない" }, 404);
+      const r = await fileForDownload(root, q.path);
+      if (!r.ok) return c.json({ error: r.error.message }, r.error.status);
+      const stream = Readable.toWeb(createReadStream(r.value.path)) as ReadableStream<Uint8Array>;
+      return c.body(stream, 200, {
+        "content-type": "application/octet-stream",
+        "content-length": String(r.value.size),
+        "content-disposition": contentDisposition(r.value.name),
+        "cache-control": "no-store",
+        "x-content-type-options": "nosniff",
+      });
+    });
+}
+
 function apiRoutes(deps: AppDeps) {
   return new Hono()
     .route("/push", pushRoutes(deps))
+    .route("/files", filesRoutes(deps))
+    .get("/screenshot", async (c) => {
+      const r = await deps.screenshot.take();
+      if (!r.ok) return c.json({ error: r.message }, r.status);
+      return c.body(new Uint8Array(r.image), 200, { "content-type": "image/jpeg", "cache-control": "no-store" });
+    })
     .get("/sites", async (c) => {
       const r = await deps.readStatus();
       const body: SitesResponse = r.ok ? { ok: true, sites: r.value.sites } : { ok: false, error: r.error };

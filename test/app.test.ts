@@ -32,6 +32,8 @@ function deps(auth: AppDeps["auth"], over: Partial<AppDeps> = {}): AppDeps {
       unsubscribe: async () => {},
       sendAll: async () => ({ sent: 0, removed: 0, failed: [] }),
     },
+    screenshot: { take: async () => ({ ok: true as const, image: Buffer.from([0xff, 0xd8, 0xff]) }) },
+    downloadRoots: [],
     ...over,
   };
 }
@@ -165,4 +167,34 @@ test("プッシュの購読の形が違えば 400、ログインしていなけ�
   assert.equal(res.status, 400);
   const key = await (await app.request("/api/push/key", { headers: { cookie } })).json();
   assert.equal(key.publicKey, "test-public-key");
+});
+
+test("スクショは JPEG をキャッシュさせずに返し、ログインしていなければ 401", async () => {
+  const auth = await enabledAuth();
+  const app = createApp(deps(auth));
+  assert.equal((await app.request("/api/screenshot")).status, 401);
+  const cookie = await registerFirst(app, auth.service);
+  const res = await app.request("/api/screenshot", { headers: { cookie } });
+  assert.equal(res.status, 200);
+  assert.equal(res.headers.get("content-type"), "image/jpeg");
+  assert.equal(res.headers.get("cache-control"), "no-store");
+});
+
+test("ダウンロード：公開したフォルダの一覧とファイルを返し、知らない root は 404", async () => {
+  const { mkdtemp: mk, writeFile: wf } = await import("node:fs/promises");
+  const dir = await mk(join(tmpdir(), "sc-dl-"));
+  await wf(join(dir, "a.txt"), "hello");
+  const auth = await enabledAuth();
+  const app = createApp(deps(auth, { downloadRoots: [{ id: "pub", name: "公開", path: dir }] }));
+  const cookie = await registerFirst(app, auth.service);
+  const roots = await (await app.request("/api/files/roots", { headers: { cookie } })).json();
+  assert.deepEqual(roots, { roots: [{ id: "pub", name: "公開" }] }); // 実際のパスは出さない
+  const list = await (await app.request("/api/files/list?root=pub", { headers: { cookie } })).json();
+  assert.equal(list.entries[0].name, "a.txt");
+  const dl = await app.request("/api/files/download?root=pub&path=a.txt", { headers: { cookie } });
+  assert.equal(dl.status, 200);
+  assert.equal(await dl.text(), "hello");
+  assert.match(dl.headers.get("content-disposition") ?? "", /^attachment;/);
+  assert.equal((await app.request("/api/files/list?root=nope", { headers: { cookie } })).status, 404);
+  assert.equal((await app.request("/api/files/download?root=pub&path=..%2F..%2Fetc%2Fpasswd", { headers: { cookie } })).status, 400);
 });

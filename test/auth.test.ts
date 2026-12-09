@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CredentialStore } from "../src/server/auth/store.ts";
 import { AuthService, SESSION_TTL_MS } from "../src/server/auth/service.ts";
-import { authConfigSchema } from "../src/server/auth/config.ts";
+import { appConfigSchema } from "../src/server/config.ts";
 import { fakeWebAuthn } from "./helpers/fake-webauthn.ts";
 import type { AuthenticationResponseJSON, RegistrationResponseJSON } from "@simplewebauthn/server";
 
@@ -173,9 +173,9 @@ test("保存ファイルが壊れていたら、空として扱わずに止ま�
 });
 
 test("設定：origin は https で、ホストが rpId と同じでなければならない", () => {
-  assert.ok(authConfigSchema.safeParse({ rpId: RP, origin: ORIGIN }).success);
-  assert.equal(authConfigSchema.safeParse({ rpId: RP, origin: `http://${RP}` }).success, false);
-  assert.equal(authConfigSchema.safeParse({ rpId: RP, origin: `https://${RP}:8443` }).success, false);
-  assert.equal(authConfigSchema.safeParse({ rpId: RP, origin: "https://other.example" }).success, false);
-  assert.equal(authConfigSchema.safeParse({ rpId: "ts.net", origin: "https://ts.net", extra: 1 }).success, false);
+  assert.ok(appConfigSchema.safeParse({ rpId: RP, origin: ORIGIN }).success);
+  assert.equal(appConfigSchema.safeParse({ rpId: RP, origin: `http://${RP}` }).success, false);
+  assert.equal(appConfigSchema.safeParse({ rpId: RP, origin: `https://${RP}:8443` }).success, false);
+  assert.equal(appConfigSchema.safeParse({ rpId: RP, origin: "https://other.example" }).success, false);
+  assert.equal(appConfigSchema.safeParse({ rpId: "ts.net", origin: "https://ts.net", extra: 1 }).success, false);
 });
