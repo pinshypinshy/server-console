@@ -97,6 +97,12 @@
 - Range（途中からの再開）には対応していない。大きなファイルで要るようになったら足す
 - 画面の API クライアントの基準URLは絶対URLにする（`hc("/")` だと、ダウンロードのリンクを作る `$url` が Invalid URL で失敗する）
 
+## ホーム画面のアイコン
+
+- 元の絵は `assets/icon.svg`。`scripts/build-icons.sh`（macOS の qlmanage で描く）で PNG にして `src/web/public/` に置き、できた PNG もコミットする（ビルドのたびに作らない。qlmanage は macOS にしかないため）
+- iPhone 用に `apple-touch-icon`（180px）を、manifest に 192px と 512px を指定する
+- ホーム画面に追加済みのアプリのアイコンは、追加し直すまで変わらない可能性がある
+
 ## 常に動かす（LaunchAgent）
 
 - ラベル `com.yuki.server-console` の LaunchAgent で動かす。ログインしたユーザーのセッション（gui ドメイン）で動くので、あとで画面のスクショを撮るときにも同じ経路を使える
