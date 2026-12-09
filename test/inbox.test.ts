@@ -1,0 +1,68 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { cp, mkdtemp, readdir, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { drainInbox, ensureDirs, listProcessed, watchInbox, type InboxDirs, type InboxEvent } from "../src/server/inbox.ts";
+
+async function setup(): Promise<InboxDirs> {
+  const root = await mkdtemp(join(tmpdir(), "server-console-test-"));
+  const dirs = { inboxDir: join(root, "inbox"), processedDir: join(root, "processed"), rejectedDir: join(root, "rejected") };
+  await ensureDirs(dirs);
+  return dirs;
+}
+
+test("正しい通知は processed/ へ、誤った通知は rejected/ へ移し、.json 以外は触らない", async () => {
+  const dirs = await setup();
+  await cp("fixtures/inbox", dirs.inboxDir, { recursive: true });
+  await writeFile(join(dirs.inboxDir, "broken.json"), "{");
+  await writeFile(
+    join(dirs.inboxDir, "wrong-name.json"),
+    JSON.stringify({
+      schemaVersion: 1, id: "11111111-1111-4111-8111-111111111111", source: "agent-cron",
+      kind: "job_failed", severity: "error", title: "t", body: "", createdAt: "2026-01-15T10:00:00+09:00",
+    }),
+  );
+  await writeFile(join(dirs.inboxDir, ".tmp-abc"), "書きかけ");
+
+  const events = await drainInbox(dirs);
+  assert.equal(events.filter((e) => e.kind === "accepted").length, 8);
+  assert.deepEqual(events.filter((e) => e.kind === "rejected").map((e) => e.file).sort(), ["broken.json", "wrong-name.json"]);
+  assert.deepEqual(await readdir(dirs.inboxDir), [".tmp-abc"]);
+  assert.equal((await readdir(dirs.processedDir)).length, 8);
+
+  // 2回目は何も起きない（同じ通知を二度送らない）
+  assert.deepEqual(await drainInbox(dirs), []);
+});
+
+test("履歴は新しい順で、件数を絞れる", async () => {
+  const dirs = await setup();
+  await cp("fixtures/inbox", dirs.inboxDir, { recursive: true });
+  await drainInbox(dirs);
+  const items = await listProcessed(dirs, 3);
+  assert.equal(items.length, 3);
+  const times = items.map((n) => Date.parse(n.createdAt));
+  assert.deepEqual(times, [...times].sort((a, b) => b - a));
+});
+
+test("監視中に置かれた通知を拾う", async () => {
+  const dirs = await setup();
+  const got: InboxEvent[] = [];
+  const done = new Promise<void>((resolve) => {
+    const w = watchInbox(
+      dirs,
+      (events) => {
+        got.push(...events);
+        if (got.length >= 1) {
+          w.close();
+          resolve();
+        }
+      },
+      (e) => assert.fail(String(e)),
+      200,
+    );
+  });
+  await cp("fixtures/inbox/0b6f3c1e-0d55-4b8e-9a5c-1f0a2b3c4d05.json", join(dirs.inboxDir, "0b6f3c1e-0d55-4b8e-9a5c-1f0a2b3c4d05.json"));
+  await done;
+  assert.equal(got[0]?.kind, "accepted");
+});

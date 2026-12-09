@@ -1,0 +1,7 @@
+{
+  "id": "/",
+  "name": "server-console",
+  "short_name": "console",
+  "start_url": "/",
+  "display": "standalone"
+}
