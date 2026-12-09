@@ -4,6 +4,7 @@ import { dirname } from "node:path";
 import { z } from "zod";
 import * as webPush from "web-push";
 import type { PushPayload } from "../shared/push-payload.ts";
+import { NOTIFICATIONS_URL } from "../shared/push-payload.ts";
 
 export const pushSubscriptionSchema = z.strictObject({
   endpoint: z.url({ protocol: /^https$/ }),
@@ -159,5 +160,5 @@ export class PushService {
 
 /** 境界の通知を、プッシュ通知の中身にする。開くと画面の先頭に移る。 */
 export function payloadFromNotification(n: { id: string; title: string; body: string }): PushPayload {
-  return { title: n.title, body: n.body, tag: n.id, url: "/" };
+  return { title: n.title, body: n.body, tag: n.id, url: NOTIFICATIONS_URL };
 }

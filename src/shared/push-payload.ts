@@ -8,3 +8,6 @@ export type PushPayload = {
   /** 通知を押したときに開く、画面の中の場所。 */
   url: string;
 };
+
+/** 通知を押したときに開く場所。通知の履歴のタブ（画面の # と合わせる）。 */
+export const NOTIFICATIONS_URL = "/#notifications";

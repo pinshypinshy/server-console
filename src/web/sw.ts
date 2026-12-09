@@ -1,7 +1,7 @@
 // Service Worker。プッシュを受けて通知を出し、通知を押したら画面を開く。
 // iOS では、届いたプッシュごとに必ず通知を出す（出さないと購読を取り消されることがある：WebKit のブログ）。
 /// <reference lib="webworker" />
-import type { PushPayload } from "../shared/push-payload.ts";
+import { NOTIFICATIONS_URL, type PushPayload } from "../shared/push-payload.ts";
 
 declare const self: ServiceWorkerGlobalScope;
 
@@ -14,7 +14,7 @@ function parse(data: PushMessageData | null): PushPayload {
   } catch {
     // 読めなくても通知は出す
   }
-  return { title: "server-console", body: "通知が届いた（中身を読めなかった）", tag: "", url: "/" };
+  return { title: "server-console", body: "通知が届いた（中身を読めなかった）", tag: "", url: NOTIFICATIONS_URL };
 }
 
 self.addEventListener("push", (event) => {

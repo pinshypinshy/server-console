@@ -73,7 +73,7 @@ test("全端末に送り、解除済み（404・410）は購読から消し、�
   assert.equal(summary.removed, 1);
   assert.deepEqual(summary.failed.map((x) => x.reason).sort(), ["HTTP 503", "network"]);
   assert.equal(p.subscriptionCount(), 3);
-  assert.deepEqual(JSON.parse(sent[0]!.payload), { title: "t", body: "b", tag: "n1", url: "/" });
+  assert.deepEqual(JSON.parse(sent[0]!.payload), { title: "t", body: "b", tag: "n1", url: "/#notifications" });
   assert.equal(sent[0]!.subject, SUBJECT);
 
   // 消したことは保存されている
