@@ -25,6 +25,13 @@ function deps(auth: AppDeps["auth"], over: Partial<AppDeps> = {}): AppDeps {
     kickstart: async (ids, known) =>
       ids.map((siteId) => (known.has(siteId) ? { siteId, ok: true as const } : { siteId, ok: false as const, message: "x" })),
     listNotifications: async () => [],
+    push: {
+      publicKey: "test-public-key",
+      subscriptionCount: () => 0,
+      subscribe: async () => {},
+      unsubscribe: async () => {},
+      sendAll: async () => ({ sent: 0, removed: 0, failed: [] }),
+    },
     ...over,
   };
 }
@@ -143,4 +150,19 @@ test("画面に返すエラーに、サーバーのファイルの場所を含�
   assert.equal(text.includes("/nonexistent-dir"), false);
   const disabled = await createApp(deps({ kind: "disabled", reason: "/secret/path がない" })).request("/api/sites");
   assert.equal((await disabled.text()).includes("/secret/path"), false);
+});
+
+test("プッシュの購読の形が違えば 400、ログインしていなければ 401", async () => {
+  const auth = await enabledAuth();
+  const app = createApp(deps(auth));
+  assert.equal((await app.request("/api/push/key")).status, 401);
+  const cookie = await registerFirst(app, auth.service);
+  const res = await app.request("/api/push/subscribe", {
+    method: "POST",
+    headers: { cookie, "content-type": "application/json", "sec-fetch-site": "same-origin" },
+    body: JSON.stringify({ subscription: { endpoint: "http://web.push.apple.com/x", keys: { p256dh: "p", auth: "a" } } }),
+  });
+  assert.equal(res.status, 400);
+  const key = await (await app.request("/api/push/key", { headers: { cookie } })).json();
+  assert.equal(key.publicKey, "test-public-key");
 });

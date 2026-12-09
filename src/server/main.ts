@@ -1,6 +1,7 @@
 import { serve } from "@hono/node-server";
 import { serveStatic } from "@hono/node-server/serve-static";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { createApp, type AuthSetup } from "./app.ts";
 import { defaultPaths, LISTEN_HOST, LISTEN_PORT } from "./paths.ts";
 import { readStatus } from "./status.ts";
@@ -9,16 +10,30 @@ import { ensureDirs, listProcessed, watchInbox } from "./inbox.ts";
 import { loadAuthConfig } from "./auth/config.ts";
 import { CredentialStore } from "./auth/store.ts";
 import { AuthService } from "./auth/service.ts";
+import { PushService, payloadFromNotification, type SendSummary } from "./push.ts";
 
 const paths = defaultPaths();
 await ensureDirs(paths);
 
+type Push = Parameters<typeof createApp>[0]["push"];
+
+// 認証が無効なら購読もできないので、送るものがない。
+const noPush: Push = {
+  publicKey: "",
+  subscriptionCount: () => 0,
+  subscribe: async () => {
+    throw new Error("認証が無効");
+  },
+  unsubscribe: async () => {},
+  sendAll: async (): Promise<SendSummary> => ({ sent: 0, removed: 0, failed: [] }),
+};
+
 // 認証の設定がなければ、API と認証の経路を 503 にして起動する（画面の配信と通知の受け取りは動く）。
-async function setupAuth(): Promise<AuthSetup> {
+async function setupAuth(): Promise<{ auth: AuthSetup; push: Push }> {
   const config = await loadAuthConfig(join(paths.configDir, "config.json"));
   if (!config.ok) {
     console.warn(`[auth] 無効：${config.message}`);
-    return { kind: "disabled", reason: config.message };
+    return { auth: { kind: "disabled", reason: config.message }, push: noPush };
   }
   const store = await CredentialStore.open(join(paths.stateDir, "credentials.json"));
   const service = new AuthService({ rpId: config.value.rpId, origin: config.value.origin, store });
@@ -26,29 +41,38 @@ async function setupAuth(): Promise<AuthSetup> {
   if (code !== null) {
     console.log(`[auth] パスキーが未登録。最初の1つを登録するコード（15分・1回だけ有効）：${code}`);
   }
+  const push = await PushService.open(join(paths.stateDir, "push.json"), config.value.origin);
   return {
-    kind: "enabled",
-    service,
-    origin: config.value.origin,
-    allowedTailscaleLogins: config.value.allowedTailscaleLogins,
+    auth: { kind: "enabled", service, origin: config.value.origin, allowedTailscaleLogins: config.value.allowedTailscaleLogins },
+    push,
   };
 }
 
+const { auth, push } = await setupAuth();
+
 const app = createApp({
-  auth: await setupAuth(),
+  auth,
+  push,
   readStatus: () => readStatus(paths.statusFile),
   kickstart: (ids, known) => kickstartSites(ids, known, process.getuid!(), realLaunchctl),
   listNotifications: (limit) => listProcessed(paths, limit),
 });
-app.use("/*", serveStatic({ root: "./dist/web" }));
+// 起動したフォルダに依らないよう、このファイルからの位置で決める（launchd から起動するため）。
+app.use("/*", serveStatic({ root: fileURLToPath(new URL("../../dist/web/", import.meta.url)) }));
 
 watchInbox(
   paths,
-  (events) => {
+  async (events) => {
     for (const e of events) {
-      // プッシュ通知の送信はまだ作っていない。今はログに出すだけ。
-      if (e.kind === "accepted") console.log(`[inbox] ${e.notification.source}/${e.notification.kind}: ${e.notification.title}`);
-      else console.warn(`[inbox] rejected ${e.file}: ${e.reason}`);
+      if (e.kind === "rejected") {
+        console.warn(`[inbox] rejected ${e.file}: ${e.reason}`);
+        continue;
+      }
+      const n = e.notification;
+      const r = await push.sendAll(payloadFromNotification(n));
+      console.log(
+        `[inbox] ${n.source}/${n.kind}: sent=${r.sent} removed=${r.removed} failed=${r.failed.map((f) => `${f.endpointHost}(${f.reason})`).join(",") || 0}`,
+      );
     }
   },
   (e) => console.error("[inbox]", e),

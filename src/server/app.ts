@@ -8,6 +8,7 @@ import type { StatusReadResult } from "./status.ts";
 import type { KickstartResult } from "./login.ts";
 import type { AuthService } from "./auth/service.ts";
 import { authRoutes, requireSession, tailscaleGate } from "./auth/routes.ts";
+import { pushSubscriptionSchema, type PushService } from "./push.ts";
 
 /**
  * 認証は必ず渡す。設定がないときは disabled を渡し、API と認証の経路はすべて 503 になる。
@@ -22,6 +23,8 @@ export type AppDeps = {
   readStatus: () => Promise<StatusReadResult>;
   kickstart: (siteIds: readonly string[], known: ReadonlySet<string>) => Promise<KickstartResult[]>;
   listNotifications: (limit: number) => Promise<BoundaryNotification[]>;
+  push: Pick<PushService, "publicKey" | "subscriptionCount" | "subscribe" | "unsubscribe" | "sendAll">;
+  now?: () => Date;
 };
 
 const loginRequestSchema = z.strictObject({
@@ -32,8 +35,44 @@ export type SitesResponse =
   | { ok: true; sites: Site[] }
   | { ok: false; error: { kind: string; message: string } };
 
+function jsonBody<T extends z.ZodType>(schema: T) {
+  return validator("json", (value, c) => {
+    const r = schema.safeParse(value);
+    if (!r.success) return c.json({ error: z.prettifyError(r.error) }, 400);
+    return r.data as z.infer<T>;
+  });
+}
+
+function pushRoutes(deps: AppDeps) {
+  const now = deps.now ?? (() => new Date());
+  return new Hono()
+    .get("/key", (c) => c.json({ publicKey: deps.push.publicKey, subscriptions: deps.push.subscriptionCount() }, 200))
+    .post("/subscribe", jsonBody(z.strictObject({ subscription: pushSubscriptionSchema })), async (c) => {
+      try {
+        await deps.push.subscribe(c.req.valid("json").subscription, now());
+      } catch (e) {
+        return c.json({ error: e instanceof Error ? e.message : String(e) }, 400);
+      }
+      return c.json({ ok: true as const }, 200);
+    })
+    .post("/unsubscribe", jsonBody(z.strictObject({ endpoint: z.string() })), async (c) => {
+      await deps.push.unsubscribe(c.req.valid("json").endpoint);
+      return c.json({ ok: true as const }, 200);
+    })
+    .post("/test", async (c) => {
+      const summary = await deps.push.sendAll({
+        title: "テスト通知",
+        body: "server-console からのテストです",
+        tag: `test-${now().getTime()}`,
+        url: "/",
+      });
+      return c.json({ summary }, 200);
+    });
+}
+
 function apiRoutes(deps: AppDeps) {
   return new Hono()
+    .route("/push", pushRoutes(deps))
     .get("/sites", async (c) => {
       const r = await deps.readStatus();
       const body: SitesResponse = r.ok ? { ok: true, sites: r.value.sites } : { ok: false, error: r.error };
