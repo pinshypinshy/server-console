@@ -1,0 +1,30 @@
+{
+  "name": "server-console",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=26"
+  },
+  "dependencies": {
+    "@hono/node-server": "2.1.11",
+    "@simplewebauthn/browser": "14.2.0",
+    "@simplewebauthn/server": "14.2.0",
+    "hono": "5.0.0",
+    "preact": "11.3.0",
+    "web-push": "4.0.0",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.11",
+    "esbuild": "0.28.2",
+    "typescript": "7.0.2"
+  },
+  "scripts": {
+    "typecheck": "tsc -p .",
+    "test": "node --test \"test/**/*.test.ts\"",
+    "build:web": "node scripts/build-web.ts",
+    "build": "npm run typecheck && npm run build:web",
+    "start": "node src/server/main.ts"
+  }
+}
