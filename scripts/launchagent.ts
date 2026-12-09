@@ -1,12 +1,17 @@
 // server-console を常に動かす LaunchAgent の plist を作る。
 // 使い方：node scripts/launchagent.ts print  … plist を標準出力に出すだけ（ファイルには書かない）
+// node は直接動かさず、起動用アプリ（npm run build:launcher で作る）を通す。画面収録の許可を「node」ではなく
+// このアプリに持たせ、launchd から動くほかの node のプログラムに許可が届かないようにするため（docs/design.md）。
 // 置く・読み込むのは手で行う（リポジトリの外への書き込みなので、このスクリプトはしない）。
+import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { join } from "node:path";
 
 // ラベルは定数で固定し、引数から受け取らない（ほかのラベル、たとえば Remote Control を支えるものを作らないため）。
 export const LABEL = "com.yuki.server-console";
+
+export const LAUNCHER_REL = "build/ServerConsoleLauncher.app/Contents/MacOS/ServerConsoleLauncher";
 
 export type PlistInput = { nodePath: string; repoDir: string; logDir: string };
 
@@ -27,6 +32,7 @@ export function buildPlist(input: PlistInput): string {
   <string>${LABEL}</string>
   <key>ProgramArguments</key>
   <array>
+    <string>${esc(join(input.repoDir, LAUNCHER_REL))}</string>
     <string>${esc(input.nodePath)}</string>
     <string>${esc(join(input.repoDir, "src/server/main.ts"))}</string>
   </array>
@@ -55,10 +61,15 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     console.error("使い方: node scripts/launchagent.ts print");
     process.exit(2);
   }
+  const repoDir = fileURLToPath(new URL("..", import.meta.url)).replace(/\/$/, "");
+  if (!existsSync(join(repoDir, LAUNCHER_REL))) {
+    console.error("起動用アプリがない。先に npm run build:launcher を実行する");
+    process.exit(1);
+  }
   process.stdout.write(
     buildPlist({
       nodePath: process.execPath,
-      repoDir: fileURLToPath(new URL("..", import.meta.url)).replace(/\/$/, ""),
+      repoDir,
       logDir: join(homedir(), "Library", "Logs", "server-console"),
     }),
   );

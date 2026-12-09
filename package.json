@@ -25,6 +25,7 @@
     "test": "node --test \"test/**/*.test.ts\"",
     "build:web": "node scripts/build-web.ts",
     "build": "npm run typecheck && npm run build:web",
-    "start": "node src/server/main.ts"
+    "start": "node src/server/main.ts",
+    "build:launcher": "sh scripts/build-launcher.sh"
   }
 }
