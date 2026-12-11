@@ -11,7 +11,7 @@ import { loadAppConfig } from "./config.ts";
 import { CredentialStore } from "./auth/store.ts";
 import { AuthService } from "./auth/service.ts";
 import { PushService, payloadFromNotification, type SendSummary } from "./push.ts";
-import { Screenshotter, realCapture } from "./screenshot.ts";
+import { Screenshotter, realCapture, realWake } from "./screenshot.ts";
 import { DownloadRootsSource } from "./config.ts";
 import { stat } from "node:fs/promises";
 
@@ -60,7 +60,7 @@ const app = createApp({
   auth,
   push,
   downloadRoots: async () => (downloadRoots ? downloadRoots.get() : []),
-  screenshot: new Screenshotter(realCapture),
+  screenshot: new Screenshotter(realWake, realCapture),
   readStatus: () => readStatus(paths.statusFile),
   kickstart: (ids, known) => kickstartSites(ids, known, process.getuid!(), realLaunchctl),
   listNotifications: (limit) => listProcessed(paths, limit),
