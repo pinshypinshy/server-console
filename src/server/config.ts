@@ -25,6 +25,8 @@ export const appConfigSchema = z
     allowedTailscaleLogins: z.array(z.string().min(1)).min(1).optional(),
     /** ダウンロードで公開するフォルダ。省略すると何も公開しない。 */
     downloadRoots: z.array(downloadRootSchema).default([]),
+    /** 省略可。llm-gateway の管理の窓口（Unix ドメインソケット）の絶対パス。省略すると LLM の画面は使えない。 */
+    llmGateway: z.strictObject({ socket: z.string().startsWith("/") }).optional(),
   })
   .refine((c) => new URL(c.origin).host === c.rpId, {
     message: "origin のホストは rpId と同じにする（ポートも付けない）",

@@ -15,6 +15,7 @@ import { Screenshotter, realCapture, realWake } from "./screenshot.ts";
 import { DownloadRootsSource } from "./config.ts";
 import { stat } from "node:fs/promises";
 import { revalidateStatic } from "./static-cache.ts";
+import { LlmGateway, socketTransport } from "./llm.ts";
 
 const paths = defaultPaths();
 await ensureDirs(paths);
@@ -35,11 +36,11 @@ const noPush: Push = {
 // 認証の設定がなければ、API と認証の経路を 503 にして起動する（画面の配信と通知の受け取りは動く）。
 const configFile = join(paths.configDir, "config.json");
 
-async function setupAuth(): Promise<{ auth: AuthSetup; push: Push; downloadRoots: DownloadRootsSource | null }> {
+async function setupAuth(): Promise<{ auth: AuthSetup; push: Push; downloadRoots: DownloadRootsSource | null; llm: LlmGateway | null }> {
   const config = await loadAppConfig(configFile);
   if (!config.ok) {
     console.warn(`[auth] 無効：${config.message}`);
-    return { auth: { kind: "disabled", reason: config.message }, push: noPush, downloadRoots: null };
+    return { auth: { kind: "disabled", reason: config.message }, push: noPush, downloadRoots: null, llm: null };
   }
   const store = await CredentialStore.open(join(paths.stateDir, "credentials.json"));
   const service = new AuthService({ rpId: config.value.rpId, origin: config.value.origin, store });
@@ -52,16 +53,18 @@ async function setupAuth(): Promise<{ auth: AuthSetup; push: Push; downloadRoots
     auth: { kind: "enabled", service, origin: config.value.origin, allowedTailscaleLogins: config.value.allowedTailscaleLogins },
     push,
     downloadRoots: new DownloadRootsSource(configFile, config.value.downloadRoots, (await stat(configFile)).mtimeMs),
+    llm: config.value.llmGateway ? new LlmGateway(socketTransport(config.value.llmGateway.socket)) : null,
   };
 }
 
-const { auth, push, downloadRoots } = await setupAuth();
+const { auth, push, downloadRoots, llm } = await setupAuth();
 
 const app = createApp({
   auth,
   push,
   downloadRoots: async () => (downloadRoots ? downloadRoots.get() : []),
   screenshot: new Screenshotter(realWake, realCapture),
+  llm,
   readStatus: () => readStatus(paths.statusFile),
   kickstart: (ids, known) => kickstartSites(ids, known, process.getuid!(), realLaunchctl),
   listNotifications: (limit) => listProcessed(paths, limit),

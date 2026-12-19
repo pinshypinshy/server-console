@@ -36,6 +36,7 @@ function deps(auth: AppDeps["auth"], over: Partial<AppDeps> = {}): AppDeps {
     },
     screenshot: { take: async () => ({ ok: true as const, image: Buffer.from([0xff, 0xd8, 0xff]) }) },
     downloadRoots: async () => [],
+    llm: null,
     ...over,
   };
 }
@@ -220,4 +221,36 @@ test("通知の削除は uuid の配列だけを受け付け、ログインが�
   assert.deepEqual(got, [id]);
   assert.equal((await post({ ids: ["../x"] }, cookie)).status, 400);
   assert.equal((await post({ ids: [] }, cookie)).status, 400);
+});
+
+test("LLM：ログインが要り、設定がなければ 503、発行の応答はキャッシュさせない", async () => {
+  const auth = await enabledAuth();
+  const key = { name: "phone", created: "2026-01-05T00:00:00.000Z", webSearch: false, limits: { fiveHourUsd: null, weeklyUsd: null } };
+  let limits: unknown;
+  const llm: NonNullable<AppDeps["llm"]> = {
+    overview: async () => ({ ok: true, value: { now: "2026-01-05T00:00:00.000Z", keys: [key], usage: [] } }),
+    issue: async () => ({ ok: true, value: { key, secret: "lgw-example" } }),
+    revoke: async (name) => ({ ok: true, value: { revoked: name } }),
+    setLimits: async (_name, l) => ((limits = l), { ok: true, value: { key } }),
+  };
+  const app = createApp(deps(auth, { llm }));
+  assert.equal((await app.request("/api/llm")).status, 401);
+  const cookie = await registerFirst(app, auth.service);
+  const headers = { cookie, "content-type": "application/json", origin: ORIGIN, "sec-fetch-site": "same-origin" };
+  assert.equal((await app.request("/api/llm", { headers })).status, 200);
+  const issued = await app.request("/api/llm/keys", { method: "POST", headers, body: JSON.stringify({ name: "phone", webSearch: false }) });
+  assert.equal(issued.status, 200);
+  assert.equal(issued.headers.get("cache-control"), "no-store");
+  const put = await app.request("/api/llm/keys/phone/limits", { method: "PUT", headers, body: JSON.stringify({ weeklyUsd: 5 }) });
+  assert.equal(put.status, 200);
+  assert.deepEqual(limits, { weeklyUsd: 5 });
+  const negative = await app.request("/api/llm/keys/phone/limits", { method: "PUT", headers, body: JSON.stringify({ weeklyUsd: -1 }) });
+  assert.equal(negative.status, 400);
+  assert.equal((await app.request("/api/llm/keys/phone", { method: "DELETE", headers })).status, 200);
+
+
+  const offAuth = await enabledAuth();
+  const off = createApp(deps(offAuth));
+  const offCookie = await registerFirst(off, offAuth.service);
+  assert.equal((await off.request("/api/llm", { headers: { cookie: offCookie } })).status, 503);
 });

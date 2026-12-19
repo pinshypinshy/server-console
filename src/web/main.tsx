@@ -1,17 +1,14 @@
 import { render } from "preact";
 import { useCallback, useEffect, useState } from "preact/hooks";
-import { hc } from "hono/client";
 import {
   startAuthentication,
   startRegistration,
   type PublicKeyCredentialCreationOptionsJSON,
   type PublicKeyCredentialRequestOptionsJSON,
 } from "@simplewebauthn/browser";
-import type { AppType } from "../server/app.ts";
 import type { BoundaryNotification, Site, SiteState } from "../shared/boundary.ts";
-
-// 基準は絶対URLにする。"/" だと $url（ダウンロードのリンクを作る）が Invalid URL で失敗する。
-const client = hc<AppType>(`${location.origin}/`);
+import { client, errorText } from "./api.ts";
+import { Llm } from "./llm.tsx";
 
 const stateLabel: Record<SiteState, string> = {
   logged_in: "ログイン済み",
@@ -27,15 +24,6 @@ const stateLabel: Record<SiteState, string> = {
 // 中身を作り変えているわけではない。
 const asRequestOptions = (o: unknown) => o as PublicKeyCredentialRequestOptionsJSON;
 const asCreationOptions = (o: unknown) => o as PublicKeyCredentialCreationOptionsJSON;
-
-async function errorText(res: Response): Promise<string> {
-  try {
-    const body = (await res.json()) as { error?: string };
-    return body.error ?? `HTTP ${res.status}`;
-  } catch {
-    return `HTTP ${res.status}`;
-  }
-}
 
 type Me = { kind: "loading" } | { kind: "unavailable"; message: string } | { kind: "ready"; authenticated: boolean; hasCredentials: boolean };
 
@@ -144,13 +132,16 @@ const sections = [
 
 const features = [
   { id: "sites", section: "services", label: "ログイン", title: "ログイン状態", icon: "M12 3a4 4 0 1 1 0 8 4 4 0 0 1 0-8zm-7 17c0-3.9 3.1-7 7-7s7 3.1 7 7" },
+  { id: "llm", section: "services", label: "LLM", title: "LLM のキーと使用量", icon: "M8 15a4 4 0 1 1 3.9-5H21v3h-2v2h-3v-2h-4.1A4 4 0 0 1 8 15zm0-3h.01" },
   { id: "screen", section: "tools", label: "画面", title: "サーバーの画面", icon: "M3 5h18v11H3zM8 20h8M12 16v4" },
   { id: "files", section: "tools", label: "ファイル", title: "ダウンロード", icon: "M3 7h6l2 2h10v10H3zM12 12v5m-2.5-2.5L12 17l2.5-2.5" },
 ] as const satisfies readonly { id: string; section: (typeof sections)[number]["id"]; label: string; title: string; icon: string }[];
 type FeatureId = (typeof features)[number]["id"];
 
-const pages: Record<FeatureId, () => preact.JSX.Element> = {
+// active：その画面を開いているか。開いたときに読み直す画面が使う
+const pages: Record<FeatureId, (p: { active: boolean }) => preact.JSX.Element> = {
   sites: () => <Sites />,
+  llm: ({ active }) => <Llm active={active} />,
   screen: () => <Screenshot />,
   files: () => <Files />,
 };
@@ -285,7 +276,7 @@ function Home({ onLogout }: { onLogout: () => void }) {
       </div>
       {features.map((f) => (
         <div key={f.id} {...pane(f.id)}>
-          {pages[f.id]()}
+          {pages[f.id]({ active: view === f.id })}
         </div>
       ))}
       <div {...pane("notifications")}>

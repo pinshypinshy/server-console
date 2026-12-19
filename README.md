@@ -3,6 +3,7 @@
 自宅の macOS サーバーを、出先のスマートフォンから扱うための自分専用の管理 Web アプリ。iPhone のホーム画面に追加して使う。
 
 - ログイン状態の一覧と、サイトごとのログインのボタン（[session-manager](#ほかのリポジトリとの関係) を起動する）
+- llm-gateway のキーの発行・失効・上限の変更と、キーごとの使用量（llm-gateway の管理の窓口に問い合わせる）
 - プッシュ通知（session-manager と agent-cron からの通知を Web Push で送る）と、通知の履歴
 - サーバーの画面のスクショ
 - 設定で公開したフォルダからのファイルのダウンロード
@@ -48,6 +49,7 @@ npm run build:launcher   # 起動用アプリ（build/ServerConsoleLauncher.app�
 | `origin` | 画面を開く URL。`https://` と `rpId` |
 | `allowedTailscaleLogins` | 省略可。使ってよい Tailscale の利用者。Tailscale Serve が渡すヘッダーで追加の確認をする |
 | `downloadRoots` | 省略可。ダウンロードで公開するフォルダ（`id`・`name`・`path`）。書き換えると起動し直さずに反映される |
+| `llmGateway` | 省略可。llm-gateway の管理の窓口のソケット（`socket`、絶対パス）。省略すると LLM の画面は使えない |
 
 設定がないと、API とログインはすべて 503 を返す。
 
@@ -101,6 +103,7 @@ sh scripts/build-icons.sh   # assets/icon.svg を変えたときだけ。でき�
 | リポジトリ | やりとり |
 | --- | --- |
 | session-manager（ログイン機能） | ログイン状態の `status.json` を読む。ログインは、そのサイトの LaunchAgent を `launchctl kickstart` で起動するだけ |
+| llm-gateway | 管理の窓口（Unix ドメインソケット）に問い合わせる。窓口の形は llm-gateway の設計書9章 |
 | agent-cron（作業の予約） | 通知を受け取る |
 
 どちらも、通知を `~/Library/Application Support/server-console/inbox/` に1件1ファイルの JSON で置く。境界の JSON の形の正本は、リポジトリの外の設計メモにある。`src/shared/boundary.ts` はその写しで、読み込むたびに検証する。

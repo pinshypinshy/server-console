@@ -146,3 +146,33 @@ button.nav-row svg { width: 24px; height: 24px; flex: none; fill: none; stroke: 
 button.danger { background: var(--err); color: #fff; }
 .n-body { display: -webkit-box; }
 label:not(.check) > .grow { display: block; }
+
+/* LLM のキーと使用量 */
+.key-name { margin: 0; font-size: 17px; font-weight: 600; }
+.num { font-variant-numeric: tabular-nums; }
+.meter-block { margin-top: 12px; }
+.meter-block .muted { margin: 4px 0 0; }
+.meter { height: 6px; margin-top: 6px; border-radius: 3px; background: var(--btn); overflow: hidden; }
+.meter > div { height: 100%; border-radius: 3px; background: var(--accent); }
+.meter.reached > div { background: var(--err); }
+.reached-label { color: var(--err); }
+.daily { margin: 16px 0 0; }
+.daily svg { display: block; width: 100%; height: 72px; margin-top: 6px; touch-action: pan-y; }
+.daily .bar { fill: var(--accent); }
+.daily .bar.on { fill: color-mix(in srgb, var(--accent) 70%, var(--text)); }
+.daily .baseline { stroke: var(--sep); stroke-width: 1; vector-effect: non-scaling-stroke; }
+.daily .axis { font-size: 12px; margin-top: 4px; }
+.more { margin-top: 10px; font-size: 14px; }
+.more summary { color: var(--accent); cursor: pointer; }
+.table { width: 100%; border-collapse: collapse; margin-top: 6px; font-variant-numeric: tabular-nums; }
+.table th, .table td { padding: 4px 0; border-bottom: 1px solid var(--sep); text-align: right; font-weight: 400; }
+.table th:first-child { text-align: left; color: var(--muted); }
+.table thead th { color: var(--muted); font-size: 12px; }
+.confirm { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--sep); }
+.confirm p { margin: 0; font-size: 14px; }
+button.danger { background: var(--err); color: #fff; }
+button.danger-text { color: var(--err); }
+
+.issued { border: 2px solid var(--accent); }
+.issued h2 { color: var(--text); font-size: 15px; }
+.secret { display: block; margin-top: 10px; padding: 10px; border-radius: 10px; background: var(--btn); font-size: 13px; word-break: break-all; user-select: all; }
