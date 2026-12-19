@@ -14,6 +14,7 @@ import { PushService, payloadFromNotification, type SendSummary } from "./push.t
 import { Screenshotter, realCapture, realWake } from "./screenshot.ts";
 import { DownloadRootsSource } from "./config.ts";
 import { stat } from "node:fs/promises";
+import { revalidateStatic } from "./static-cache.ts";
 
 const paths = defaultPaths();
 await ensureDirs(paths);
@@ -67,6 +68,7 @@ const app = createApp({
   deleteNotifications: (ids) => deleteProcessed(paths, ids),
 });
 // 起動したフォルダに依らないよう、このファイルからの位置で決める（launchd から起動するため）。
+app.use("/*", revalidateStatic);
 app.use("/*", serveStatic({ root: fileURLToPath(new URL("../../dist/web/", import.meta.url)) }));
 
 watchInbox(
