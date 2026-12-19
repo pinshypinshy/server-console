@@ -134,104 +134,175 @@ function Register({ bootstrap, onDone }: { bootstrap: boolean; onDone: () => voi
   );
 }
 
-const tabs = [
-  { id: "sites", label: "ログイン", title: "ログイン状態", icon: "M12 3a4 4 0 1 1 0 8 4 4 0 0 1 0-8zm-7 17c0-3.9 3.1-7 7-7s7 3.1 7 7" },
-  { id: "screen", label: "画面", title: "サーバーの画面", icon: "M3 5h18v11H3zM8 20h8M12 16v4" },
-  { id: "files", label: "ファイル", title: "ダウンロード", icon: "M3 7h6l2 2h10v10H3zM12 12v5m-2.5-2.5L12 17l2.5-2.5" },
-  { id: "notifications", label: "通知", title: "通知", icon: "M6 16V11a6 6 0 1 1 12 0v5l2 2H4zM10 21h4" },
+// 画面の構成（docs/design.md「画面の構成」）：タブは使わず、最初の画面は機能の一覧にする。
+// 機能を足すときは、features に1行足し、pages に画面を足す。pages は Record なので、画面を作り忘れるとコンパイルが通らない。
+// 通知と設定は一覧に入れず、見出しの右のボタンから開く。
+const sections = [
+  { id: "services", title: "サービス" },
+  { id: "tools", title: "ツール" },
 ] as const;
-type TabId = (typeof tabs)[number]["id"];
-// 設定はたまにしか使わないので、タブにせず、見出しの右のボタンから開く
-type View = TabId | "settings";
 
-// 開いている画面は URL の # に残す（開き直しても同じ画面に戻る）
+const features = [
+  { id: "sites", section: "services", label: "ログイン", title: "ログイン状態", icon: "M12 3a4 4 0 1 1 0 8 4 4 0 0 1 0-8zm-7 17c0-3.9 3.1-7 7-7s7 3.1 7 7" },
+  { id: "screen", section: "tools", label: "画面", title: "サーバーの画面", icon: "M3 5h18v11H3zM8 20h8M12 16v4" },
+  { id: "files", section: "tools", label: "ファイル", title: "ダウンロード", icon: "M3 7h6l2 2h10v10H3zM12 12v5m-2.5-2.5L12 17l2.5-2.5" },
+] as const satisfies readonly { id: string; section: (typeof sections)[number]["id"]; label: string; title: string; icon: string }[];
+type FeatureId = (typeof features)[number]["id"];
+
+const pages: Record<FeatureId, () => preact.JSX.Element> = {
+  sites: () => <Sites />,
+  screen: () => <Screenshot />,
+  files: () => <Files />,
+};
+
+type View = "list" | FeatureId | "notifications" | "settings";
+
+const viewTitles: Record<Exclude<View, "list" | FeatureId>, string> = {
+  notifications: "通知",
+  settings: "設定",
+};
+
+function titleOf(view: Exclude<View, "list">): string {
+  return view === "notifications" || view === "settings" ? viewTitles[view] : features.find((f) => f.id === view)!.title;
+}
+
+// 開いている画面は URL の # に残す（開き直しても同じ画面に戻る）。# がないか知らない値なら一覧
 function viewFromHash(): View {
   const h = location.hash.slice(1);
-  if (h === "settings") return "settings";
-  return tabs.find((t) => t.id === h)?.id ?? "sites";
+  if (h === "notifications" || h === "settings") return h;
+  return features.find((f) => f.id === h)?.id ?? "list";
 }
 
 const gearIcon =
   "M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z";
+const bellIcon = "M6 16V11a6 6 0 1 1 12 0v5l2 2H4zM10 21h4";
+
+/** 通知をどこまで見たか。端末ごとに、ブラウザに覚える */
+const SEEN_KEY = "notificationsSeenAt";
+
+/**
+ * 前に通知の画面を開いたあとに届いた通知があるか。
+ * 一覧に戻ったときと、アプリが前に出てきたときに確かめる。通知の画面を開いたら、見たことにする
+ */
+function useUnread(view: View): boolean {
+  const [newest, setNewest] = useState<string | null>(null);
+  const [seen, setSeen] = useState<string | null>(() => localStorage.getItem(SEEN_KEY));
+  const check = useCallback(async () => {
+    const res = await client.api.notifications.$get();
+    if (!res.ok) return;
+    const { notifications } = await res.json();
+    setNewest(notifications.reduce<string | null>((m, n) => (m === null || n.createdAt > m ? n.createdAt : m), null));
+  }, []);
+  useEffect(() => {
+    if (view === "list") void check();
+  }, [view, check]);
+  useEffect(() => {
+    const on = () => {
+      if (document.visibilityState === "visible") void check();
+    };
+    document.addEventListener("visibilitychange", on);
+    return () => document.removeEventListener("visibilitychange", on);
+  }, [check]);
+  useEffect(() => {
+    if (view !== "notifications" || newest === null) return;
+    localStorage.setItem(SEEN_KEY, newest);
+    setSeen(newest);
+  }, [view, newest]);
+  // 時刻は時差付きの ISO 8601 なので、Date にして比べる
+  return newest !== null && view !== "notifications" && (seen === null || Date.parse(newest) > Date.parse(seen));
+}
 
 function Home({ onLogout }: { onLogout: () => void }) {
   const [view, setView] = useState<View>(viewFromHash);
-  // 設定を閉じたときに戻るタブ
-  const [lastTab, setLastTab] = useState<TabId>(() => {
-    const v = viewFromHash();
-    return v === "settings" ? "sites" : v;
-  });
   const [adding, setAdding] = useState(false);
+  const unread = useUnread(view);
   useEffect(() => {
     const on = () => setView(viewFromHash());
     addEventListener("hashchange", on);
     return () => removeEventListener("hashchange", on);
   }, []);
   const select = (id: View) => {
-    history.replaceState(null, "", `#${id}`);
-    if (id !== "settings") setLastTab(id);
+    history.replaceState(null, "", id === "list" ? location.pathname : `#${id}`);
     setView(id);
     scrollTo(0, 0);
   };
-  const tab = view;
   const logout = async () => {
     await client.auth.logout.$post();
     onLogout();
   };
-  // タブを切り替えても、撮ったスクショや開いたフォルダが消えないよう、全部を描いたまま隠す
-  const pane = (id: View) => ({ hidden: tab !== id });
+  // 一覧に戻っても、撮ったスクショや開いたフォルダが消えないよう、全部を描いたまま隠す
+  const pane = (id: View) => ({ hidden: view !== id });
   return (
-    <>
-      <main class="app with-tabbar">
-        <header class="navbar">
-          <h1>{view === "settings" ? "設定" : tabs.find((t) => t.id === view)?.title}</h1>
-          {view === "settings" ? (
-            <button class="link" onClick={() => select(lastTab)}>
-              完了
-            </button>
-          ) : (
-            <button class="icon" aria-label="設定" onClick={() => select("settings")}>
-              <svg viewBox="0 0 24 24" aria-hidden="true">
-                <path d={gearIcon} />
-              </svg>
-            </button>
-          )}
-        </header>
-        <div {...pane("sites")}>
-          <Sites />
-        </div>
-        <div {...pane("screen")}>
-          <Screenshot />
-        </div>
-        <div {...pane("files")}>
-          <Files />
-        </div>
-        <div {...pane("notifications")}>
-          <Notifications active={tab === "notifications"} />
-        </div>
-        <div {...pane("settings")}>
-          <Push />
-          {adding && <Register bootstrap={false} onDone={() => setAdding(false)} />}
-          <section class="card">
-            <h2>アカウント</h2>
-            <div class="actions">
-              {!adding && <button onClick={() => setAdding(true)}>パスキーを追加</button>}
-              <button onClick={logout}>ログアウト</button>
+    <main class="app">
+      <header class="navbar">
+        {view === "list" ? (
+          <>
+            <h1>server-console</h1>
+            <div class="nav-icons">
+              <button class="icon" aria-label={unread ? "通知（新しい通知あり）" : "通知"} onClick={() => select("notifications")}>
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path d={bellIcon} />
+                </svg>
+                {unread && <span class="dot" aria-hidden="true" />}
+              </button>
+              <button class="icon" aria-label="設定" onClick={() => select("settings")}>
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path d={gearIcon} />
+                </svg>
+              </button>
             </div>
-          </section>
-        </div>
-      </main>
-      <nav class="tabbar">
-        {tabs.map((t) => (
-          <button key={t.id} class="tab" aria-current={(view === "settings" ? lastTab : view) === t.id ? "page" : undefined} onClick={() => select(t.id)}>
-            <svg viewBox="0 0 24 24" aria-hidden="true">
-              <path d={t.icon} />
-            </svg>
-            <span>{t.label}</span>
+          </>
+        ) : (
+          <button class="link back" onClick={() => select("list")}>
+            ‹ 戻る
           </button>
+        )}
+      </header>
+      {view !== "list" && <h1 class="page-title">{titleOf(view)}</h1>}
+      <div {...pane("list")}>
+        {sections.map((sec) => (
+          <section key={sec.id} class="card nav-list">
+            <h2>{sec.title}</h2>
+            <ul class="list">
+              {features
+                .filter((f) => f.section === sec.id)
+                .map((f) => (
+                  <li key={f.id}>
+                    <button class="nav-row" onClick={() => select(f.id)}>
+                      <svg viewBox="0 0 24 24" aria-hidden="true">
+                        <path d={f.icon} />
+                      </svg>
+                      <span class="grow">{f.label}</span>
+                      <span class="chevron" aria-hidden="true">
+                        ›
+                      </span>
+                    </button>
+                  </li>
+                ))}
+            </ul>
+          </section>
         ))}
-      </nav>
-    </>
+      </div>
+      {features.map((f) => (
+        <div key={f.id} {...pane(f.id)}>
+          {pages[f.id]()}
+        </div>
+      ))}
+      <div {...pane("notifications")}>
+        <Notifications active={view === "notifications"} />
+      </div>
+      <div {...pane("settings")}>
+        <Push />
+        {adding && <Register bootstrap={false} onDone={() => setAdding(false)} />}
+        <section class="card">
+          <h2>アカウント</h2>
+          <div class="actions">
+            {!adding && <button onClick={() => setAdding(true)}>パスキーを追加</button>}
+            <button onClick={logout}>ログアウト</button>
+          </div>
+        </section>
+      </div>
+    </main>
   );
 }
 
@@ -424,7 +495,7 @@ function Notifications({ active }: { active: boolean }) {
     const res = await client.api.notifications.$get();
     if (res.ok) setItems((await res.json()).notifications);
   }, []);
-  // タブを開くたびに読み直す（開いている間に届いた通知も出す）
+  // 画面を開くたびに読み直す（開いている間に届いた通知も出す）
   useEffect(() => {
     if (!active) return;
     void load();
