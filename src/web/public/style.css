@@ -93,7 +93,7 @@ button:disabled { opacity: 0.4; cursor: default; }
 }
 
 label.field { display: block; font-size: 14px; color: var(--muted); margin-bottom: 12px; }
-label.field input {
+label.field input, label.field select {
   display: block; width: 100%; margin-top: 4px; padding: 10px 12px;
   font: inherit; font-size: 16px; /* 16px 未満だと iOS が拡大する */
   color: var(--text); background: transparent;

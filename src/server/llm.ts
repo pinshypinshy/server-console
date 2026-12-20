@@ -56,6 +56,7 @@ const MESSAGES: Record<LlmErrorCode, string> = {
   already_exists: "同じ名前のキーがある",
   not_found: "そのキーはない",
   invalid_limit: "上限は0以上の金額にする",
+  invalid_expiry: "期限は、これから先の日時にする",
   usage: "llm-gateway が受け付けなかった（サーバーのログを参照）",
   failed: "llm-gateway で失敗した（サーバーのログを参照）",
 };
@@ -64,6 +65,7 @@ const STATUS: Record<LlmErrorCode, LlmFailure["status"]> = {
   already_exists: 409,
   not_found: 404,
   invalid_limit: 400,
+  invalid_expiry: 400,
   usage: 502,
   failed: 502,
 };
@@ -85,9 +87,10 @@ export class LlmGateway {
     return { ok: true, value: { now: usage.value.now, keys: keys.value.keys, usage: usage.value.usage } };
   }
 
-  async issue(name: string, webSearch: boolean): Promise<LlmResult<{ key: LlmKey; secret: string }>> {
+  /** expires は使用期限（オフセット付きの ISO 8601）。null は無期限 */
+  async issue(name: string, webSearch: boolean, expires: string | null): Promise<LlmResult<{ key: LlmKey; secret: string }>> {
     if (!llmKeyNameSchema.safeParse(name).success) return { ok: false, status: 400, message: MESSAGES.invalid_name };
-    const r = await this.call("POST", "/keys", llmIssuedResponseSchema, { name, webSearch });
+    const r = await this.call("POST", "/keys", llmIssuedResponseSchema, { name, webSearch, expires });
     return r.ok ? { ok: true, value: { key: r.value.key, secret: r.value.secret } } : r;
   }
 
@@ -104,6 +107,13 @@ export class LlmGateway {
   ): Promise<LlmResult<{ key: LlmKey }>> {
     if (!llmKeyNameSchema.safeParse(name).success) return { ok: false, status: 404, message: MESSAGES.not_found };
     const r = await this.call("PUT", `/keys/${encodeURIComponent(name)}/limits`, llmKeyResponseSchema, limits);
+    return r.ok ? { ok: true, value: { key: r.value.key } } : r;
+  }
+
+  /** null は無期限にする */
+  async setExpiry(name: string, expires: string | null): Promise<LlmResult<{ key: LlmKey }>> {
+    if (!llmKeyNameSchema.safeParse(name).success) return { ok: false, status: 404, message: MESSAGES.not_found };
+    const r = await this.call("PUT", `/keys/${encodeURIComponent(name)}/expiry`, llmKeyResponseSchema, { expires });
     return r.ok ? { ok: true, value: { key: r.value.key } } : r;
   }
 

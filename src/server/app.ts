@@ -35,7 +35,7 @@ export type AppDeps = {
   /** 公開するフォルダ。空なら何も公開しない。設定を書き換えたら反映されるよう、使うたびに聞く。 */
   downloadRoots: () => Promise<readonly DownloadRoot[]>;
   /** llm-gateway の管理の窓口。設定（llmGateway）がなければ null で、LLM の経路は 503 を返す。 */
-  llm: Pick<LlmGateway, "overview" | "issue" | "revoke" | "setLimits"> | null;
+  llm: Pick<LlmGateway, "overview" | "issue" | "revoke" | "setLimits" | "setExpiry"> | null;
   now?: () => Date;
 };
 
@@ -123,8 +123,11 @@ function filesRoutes(deps: AppDeps) {
 }
 
 const llmLimit = z.number().min(0).nullable().optional();
-const llmIssueBody = z.strictObject({ name: z.string(), webSearch: z.boolean() });
+// 期限は日時で受ける（期間からの計算は画面でする）。正しい日時か・先の日時かは llm-gateway が確かめる
+const llmExpires = z.iso.datetime({ offset: true }).nullable();
+const llmIssueBody = z.strictObject({ name: z.string(), webSearch: z.boolean(), expires: llmExpires });
 const llmLimitsBody = z.strictObject({ fiveHourUsd: llmLimit, weeklyUsd: llmLimit });
+const llmExpiryBody = z.strictObject({ expires: llmExpires });
 
 function llmRoutes(deps: AppDeps) {
   const notConfigured = { error: "llm-gateway の設定がない（設定の llmGateway）" };
@@ -136,8 +139,8 @@ function llmRoutes(deps: AppDeps) {
     })
     .post("/keys", jsonBody(llmIssueBody), async (c) => {
       if (!deps.llm) return c.json(notConfigured, 503);
-      const { name, webSearch } = c.req.valid("json");
-      const r = await deps.llm.issue(name, webSearch);
+      const { name, webSearch, expires } = c.req.valid("json");
+      const r = await deps.llm.issue(name, webSearch, expires);
       // 発行したキーそのものが入るので、どこにも保存させない
       c.header("cache-control", "no-store");
       return r.ok ? c.json(r.value, 200) : c.json({ error: r.message }, r.status);
@@ -154,6 +157,11 @@ function llmRoutes(deps: AppDeps) {
         ...(body.fiveHourUsd === undefined ? {} : { fiveHourUsd: body.fiveHourUsd }),
         ...(body.weeklyUsd === undefined ? {} : { weeklyUsd: body.weeklyUsd }),
       });
+      return r.ok ? c.json(r.value, 200) : c.json({ error: r.message }, r.status);
+    })
+    .put("/keys/:name/expiry", jsonBody(llmExpiryBody), async (c) => {
+      if (!deps.llm) return c.json(notConfigured, 503);
+      const r = await deps.llm.setExpiry(c.req.param("name"), c.req.valid("json").expires);
       return r.ok ? c.json(r.value, 200) : c.json({ error: r.message }, r.status);
     });
 }

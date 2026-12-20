@@ -50,6 +50,7 @@ export function Llm({ active }: { active: boolean }) {
         <KeyCard
           key={`${k.name}:${k.created}`}
           llmKey={k}
+          now={data.now}
           usage={data.usage.find((u) => u.name === k.name && u.created === k.created) ?? null}
           onChanged={load}
         />
@@ -96,18 +97,22 @@ function Issued({ name, secret, onClose }: { name: string; secret: string; onClo
 function IssueForm({ onIssued }: { onIssued: (name: string, secret: string) => void }) {
   const [name, setName] = useState("");
   const [webSearch, setWebSearch] = useState(false);
+  const [expiry, setExpiry] = useState<ExpiryChoice>({ preset: "none", date: "" });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const submit = async (e: Event) => {
     e.preventDefault();
+    const expires = expiresOf(expiry);
+    if (expires === undefined) return setError("期限の日付を選ぶ");
     setBusy(true);
     setError(null);
     try {
-      const res = await client.api.llm.keys.$post({ json: { name, webSearch } });
+      const res = await client.api.llm.keys.$post({ json: { name, webSearch, expires } });
       if (!res.ok) return setError(await errorText(res));
       const body = await res.json();
       setName("");
       setWebSearch(false);
+      setExpiry({ preset: "none", date: "" });
       onIssued(body.key.name, body.secret);
     } finally {
       setBusy(false);
@@ -132,6 +137,7 @@ function IssueForm({ onIssued }: { onIssued: (name: string, secret: string) => v
           <input type="checkbox" checked={webSearch} onChange={(e) => setWebSearch(e.currentTarget.checked)} />
           Web 検索を使える
         </label>
+        <ExpiryPicker value={expiry} onChange={setExpiry} />
         {error && (
           <p class="error" role="alert">
             {error}
@@ -147,8 +153,10 @@ function IssueForm({ onIssued }: { onIssued: (name: string, secret: string) => v
   );
 }
 
-function KeyCard({ llmKey, usage, onChanged }: { llmKey: LlmKey; usage: LlmKeyUsage | null; onChanged: () => void }) {
-  const [mode, setMode] = useState<"view" | "limits" | "revoke">("view");
+function KeyCard({ llmKey, now, usage, onChanged }: { llmKey: LlmKey; now: string; usage: LlmKeyUsage | null; onChanged: () => void }) {
+  const [mode, setMode] = useState<"view" | "limits" | "expiry" | "revoke">("view");
+  // 期限を過ぎたかは、窓口が答えた時刻で決める（端末の時計がずれていても、llm-gateway と同じ判断にする）
+  const expired = llmKey.expires !== null && Date.parse(llmKey.expires) <= Date.parse(now);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -170,7 +178,11 @@ function KeyCard({ llmKey, usage, onChanged }: { llmKey: LlmKey; usage: LlmKeyUs
         <h3 class="grow ellipsis key-name">{llmKey.name}</h3>
         {llmKey.webSearch && <span class="badge">Web 検索</span>}
       </div>
-      <p class="muted">{new Date(llmKey.created).toLocaleDateString("ja-JP")} に発行</p>
+      <p class="muted">
+        {new Date(llmKey.created).toLocaleDateString("ja-JP")} に発行・
+        {llmKey.expires === null ? "期限なし" : expired ? "" : `${formatDateTime(llmKey.expires)} まで`}
+        {expired && <span class="reached-label">⚠ 期限切れ（{formatDateTime(llmKey.expires!)}）。このキーは使えない</span>}
+      </p>
       {usage ? (
         <>
           <WindowMeter label="5時間" window={usage.fiveHour} idle="まだ使っていない" />
@@ -183,6 +195,15 @@ function KeyCard({ llmKey, usage, onChanged }: { llmKey: LlmKey; usage: LlmKeyUs
       )}
       {mode === "limits" && (
         <LimitsForm
+          llmKey={llmKey}
+          onDone={(changed) => {
+            setMode("view");
+            if (changed) onChanged();
+          }}
+        />
+      )}
+      {mode === "expiry" && (
+        <ExpiryForm
           llmKey={llmKey}
           onDone={(changed) => {
             setMode("view");
@@ -211,6 +232,7 @@ function KeyCard({ llmKey, usage, onChanged }: { llmKey: LlmKey; usage: LlmKeyUs
       {mode === "view" && (
         <div class="actions">
           <button onClick={() => setMode("limits")}>上限を変える</button>
+          <button onClick={() => setMode("expiry")}>{expired ? "期限を延ばす" : "期限を変える"}</button>
           <button class="danger-text" onClick={() => setMode("revoke")}>
             失効させる
           </button>
@@ -453,6 +475,98 @@ function LimitsForm({ llmKey, onDone }: { llmKey: LlmKey; onDone: (changed: bool
         1週間の上限（USD）
         <input inputMode="decimal" value={weekly} onInput={(e) => setWeekly(e.currentTarget.value)} placeholder="上限なし" />
       </label>
+      {error && (
+        <p class="error" role="alert">
+          {error}
+        </p>
+      )}
+      <div class="actions">
+        <button class="primary" type="submit" disabled={busy}>
+          {busy ? "保存中…" : "保存"}
+        </button>
+        <button type="button" onClick={() => onDone(false)} disabled={busy}>
+          やめる
+        </button>
+      </div>
+    </form>
+  );
+}
+
+function formatDateTime(iso: string): string {
+  const d = new Date(iso);
+  return `${d.toLocaleDateString("ja-JP")} ${d.toLocaleTimeString("ja-JP", { hour: "2-digit", minute: "2-digit" })}`;
+}
+
+/** 期限の選び方。期間は、送るときの時刻から数える。日付は、この端末の時刻でその日の終わり（翌日 0:00）まで使える */
+// 期間の値は時間数
+type ExpiryChoice = { preset: "none" | "2" | "6" | "12" | "24" | "168" | "720" | "2160" | "date"; date: string };
+
+const presets: { value: ExpiryChoice["preset"]; label: string }[] = [
+  { value: "none", label: "期限なし" },
+  { value: "2", label: "2時間" },
+  { value: "6", label: "6時間" },
+  { value: "12", label: "12時間" },
+  { value: "24", label: "1日" },
+  { value: "168", label: "7日" },
+  { value: "720", label: "30日" },
+  { value: "2160", label: "90日" },
+  { value: "date", label: "日付を指定" },
+];
+
+/** null は期限なし。日付を選んでいなければ undefined */
+function expiresOf(c: ExpiryChoice): string | null | undefined {
+  if (c.preset === "none") return null;
+  if (c.preset !== "date") return new Date(Date.now() + Number(c.preset) * 3_600_000).toISOString();
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(c.date);
+  if (!m) return undefined;
+  return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]) + 1).toISOString();
+}
+
+function ExpiryPicker({ value, onChange }: { value: ExpiryChoice; onChange: (c: ExpiryChoice) => void }) {
+  return (
+    <>
+      <label class="field">
+        使用期限
+        <select value={value.preset} onChange={(e) => onChange({ ...value, preset: e.currentTarget.value as ExpiryChoice["preset"] })}>
+          {presets.map((p) => (
+            <option key={p.value} value={p.value}>
+              {p.label}
+            </option>
+          ))}
+        </select>
+      </label>
+      {value.preset === "date" && (
+        <label class="field">
+          この日まで使える
+          <input type="date" value={value.date} onInput={(e) => onChange({ ...value, date: e.currentTarget.value })} />
+        </label>
+      )}
+    </>
+  );
+}
+
+function ExpiryForm({ llmKey, onDone }: { llmKey: LlmKey; onDone: (changed: boolean) => void }) {
+  const [expiry, setExpiry] = useState<ExpiryChoice>({ preset: llmKey.expires === null ? "none" : "720", date: "" });
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const save = async (e: Event) => {
+    e.preventDefault();
+    const expires = expiresOf(expiry);
+    if (expires === undefined) return setError("期限の日付を選ぶ");
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await client.api.llm.keys[":name"].expiry.$put({ param: { name: llmKey.name }, json: { expires } });
+      if (!res.ok) return setError(await errorText(res));
+      onDone(true);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <form class="confirm" onSubmit={save}>
+      <p class="muted">今の期限：{llmKey.expires === null ? "なし" : formatDateTime(llmKey.expires)}</p>
+      <ExpiryPicker value={expiry} onChange={setExpiry} />
       {error && (
         <p class="error" role="alert">
           {error}

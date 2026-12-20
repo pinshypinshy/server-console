@@ -3,7 +3,8 @@
 // 書く側は別のリポジトリなので、受け取るたびに検証する。知らない項目は通さない（綴りの食い違いを黙って欠けた値にしないため）。
 import { z } from "zod";
 
-export const LLM_GATEWAY_SCHEMA_VERSION = 1;
+// 2：キーに expires（使用期限）が付いた
+export const LLM_GATEWAY_SCHEMA_VERSION = 2;
 
 /** llm-gateway のキーの名前（英小文字・数字・ハイフン、32文字まで）。URL に入れる前に確かめる */
 export const llmKeyNameSchema = z.string().regex(/^[a-z0-9][a-z0-9-]{0,31}$/);
@@ -18,6 +19,8 @@ export const llmKeySchema = z.strictObject({
   created: timestamp,
   webSearch: z.boolean(),
   limits: z.strictObject({ fiveHourUsd: usd.nullable(), weeklyUsd: usd.nullable() }),
+  /** 使用期限。null は無期限。期限を過ぎたかどうかは、窓口の now と比べて決める */
+  expires: timestamp.nullable(),
 });
 
 const totalsShape = {
@@ -54,7 +57,7 @@ export const llmRevokedResponseSchema = z.strictObject({ schemaVersion: version,
 export const llmErrorResponseSchema = z.strictObject({
   schemaVersion: version,
   error: z.strictObject({
-    code: z.enum(["invalid_name", "already_exists", "not_found", "invalid_limit", "usage", "failed"]),
+    code: z.enum(["invalid_name", "already_exists", "not_found", "invalid_limit", "invalid_expiry", "usage", "failed"]),
     message: z.string(),
   }),
 });

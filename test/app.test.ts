@@ -225,27 +225,39 @@ test("通知の削除は uuid の配列だけを受け付け、ログインが�
 
 test("LLM：ログインが要り、設定がなければ 503、発行の応答はキャッシュさせない", async () => {
   const auth = await enabledAuth();
-  const key = { name: "phone", created: "2026-01-05T00:00:00.000Z", webSearch: false, limits: { fiveHourUsd: null, weeklyUsd: null } };
+  const key = { name: "phone", created: "2026-01-05T00:00:00.000Z", webSearch: false, limits: { fiveHourUsd: null, weeklyUsd: null }, expires: null };
   let limits: unknown;
+  let issuedExpires: unknown;
+  let expiry: unknown;
   const llm: NonNullable<AppDeps["llm"]> = {
     overview: async () => ({ ok: true, value: { now: "2026-01-05T00:00:00.000Z", keys: [key], usage: [] } }),
-    issue: async () => ({ ok: true, value: { key, secret: "lgw-example" } }),
+    issue: async (_name, _webSearch, e) => ((issuedExpires = e), { ok: true, value: { key, secret: "lgw-example" } }),
     revoke: async (name) => ({ ok: true, value: { revoked: name } }),
     setLimits: async (_name, l) => ((limits = l), { ok: true, value: { key } }),
+    setExpiry: async (_name, e) => ((expiry = e), { ok: true, value: { key } }),
   };
   const app = createApp(deps(auth, { llm }));
   assert.equal((await app.request("/api/llm")).status, 401);
   const cookie = await registerFirst(app, auth.service);
   const headers = { cookie, "content-type": "application/json", origin: ORIGIN, "sec-fetch-site": "same-origin" };
   assert.equal((await app.request("/api/llm", { headers })).status, 200);
-  const issued = await app.request("/api/llm/keys", { method: "POST", headers, body: JSON.stringify({ name: "phone", webSearch: false }) });
+  const issued = await app.request("/api/llm/keys", { method: "POST", headers, body: JSON.stringify({ name: "phone", webSearch: false, expires: "2026-02-01T00:00:00+09:00" }) });
   assert.equal(issued.status, 200);
+  assert.equal(issuedExpires, "2026-02-01T00:00:00+09:00");
   assert.equal(issued.headers.get("cache-control"), "no-store");
   const put = await app.request("/api/llm/keys/phone/limits", { method: "PUT", headers, body: JSON.stringify({ weeklyUsd: 5 }) });
   assert.equal(put.status, 200);
   assert.deepEqual(limits, { weeklyUsd: 5 });
   const negative = await app.request("/api/llm/keys/phone/limits", { method: "PUT", headers, body: JSON.stringify({ weeklyUsd: -1 }) });
   assert.equal(negative.status, 400);
+  const setExpiry = await app.request("/api/llm/keys/phone/expiry", { method: "PUT", headers, body: JSON.stringify({ expires: null }) });
+  assert.equal(setExpiry.status, 200);
+  assert.equal(expiry, null);
+  // 期間や日付だけの値は、画面で日時にしてから送る
+  for (const expires of ["30d", "2026-02-01"]) {
+    const bad = await app.request("/api/llm/keys/phone/expiry", { method: "PUT", headers, body: JSON.stringify({ expires }) });
+    assert.equal(bad.status, 400, expires);
+  }
   assert.equal((await app.request("/api/llm/keys/phone", { method: "DELETE", headers })).status, 200);
 
 
